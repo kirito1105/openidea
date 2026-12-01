@@ -296,7 +296,7 @@ describe("Go scheme attributes", () => {
       expect(screen.getByRole("treeitem", { name: "标识符" })).toBeInTheDocument();
       const preview = screen.getByLabelText("配色方案预览");
       act(() => fireEvent.click(within(preview).getByText("fmt")));
-      expect(screen.getByRole("treeitem", { name: "包引用" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("treeitem", { name: "软件包" })).toHaveAttribute("aria-selected", "true");
     } finally {
       await act(async () => {
         await setLocale("en");
@@ -314,7 +314,7 @@ describe("Go scheme attributes", () => {
     schemePage("editor.colorScheme.go");
     const preview = screen.getByLabelText("Color scheme preview");
     act(() => fireEvent.click(within(preview).getByText("fmt")));
-    expect(screen.getByRole("treeitem", { name: "Package reference" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("treeitem", { name: "Package" })).toHaveAttribute("aria-selected", "true");
     expect(preview.style.getPropertyValue("--syn-namespace")).toBe("#139839");
 
     act(() => fireEvent.click(screen.getByRole("checkbox", { name: "Bold" })));
@@ -326,6 +326,19 @@ describe("Go scheme attributes", () => {
     act(() => fireEvent.click(screen.getByRole("button", { name: "Restore Defaults" })));
     expect(value("colorOverrides")).toEqual({});
     expect(screen.getByRole("checkbox", { name: "Bold" })).not.toBeChecked();
+  });
+
+  it("edits a GoLand punctuation item without changing the other punctuation", () => {
+    schemePage("editor.colorScheme.go");
+    const preview = screen.getByLabelText("Color scheme preview");
+    act(() => fireEvent.click(within(preview).getAllByText(".")[0]!));
+    expect(screen.getByRole("treeitem", { name: "Dot", selected: true })).toBeInTheDocument();
+    expect(screen.getByRole("treeitem", { name: "Braces and operators", expanded: true })).toBeInTheDocument();
+
+    act(() => fireEvent.click(screen.getByRole("checkbox", { name: "Bold" })));
+    expect(preview.style.getPropertyValue("--syn-go-dot-bold")).toBe("var(--fw-code-bold, 700)");
+    expect(preview.style.getPropertyValue("--syn-go-comma-bold")).toBe("");
+    expect(preview.style.getPropertyValue("--syn-punct-bold")).toBe("");
   });
 });
 

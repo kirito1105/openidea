@@ -684,3 +684,48 @@ describe("color schemes", () => {
     expect(resolvedAttribute("dark", "error")).toMatchObject({ effect: "wave", bold: false, italic: false });
   });
 });
+
+describe("GoLand Go palette", () => {
+  it("lists the 65 GoLand items in the Go page with independent color tokens", () => {
+    const items = ATTRIBUTES.filter((attr) => attr.path[0] === "Go" && !("hidden" in attr && attr.hidden));
+    expect(items).toHaveLength(65);
+    expect(new Set(items.map((attr) => attr.token)).size).toBe(65);
+    expect(items.slice(0, 7).map((attr) => attr.name)).toEqual([
+      "Keyword",
+      "Identifier",
+      "Number",
+      "Bad character",
+      "String › Text",
+      "String › Valid escape",
+      "String › Invalid escape",
+    ]);
+    expect(items.map((attr) => attr.name)).toEqual(
+      expect.arrayContaining([
+        "Comments › Build constraints › Tag",
+        "Braces and operators › Dot",
+        "References › Type references › Package exported struct",
+        "References › Variable calls › Struct exported member call",
+        "Declarations › Struct tags › Arbitrary text",
+        "Declarations › Variables › Reassignment in short variable declaration",
+        "Declarations › Functions › Builtin function",
+      ]),
+    );
+    expect(items.at(-1)?.name).toBe("Declarations › Functions › Package local function");
+  });
+
+  it("keeps Go punctuation and comment overrides scoped to their own styles", () => {
+    const css = schemeCss("dark", {
+      dark: {
+        "go.dot": { foreground: "#112233" },
+        "go.colon": { foreground: "#445566" },
+        "go.blockComment": { foreground: "#778899" },
+      },
+    });
+    expect(css).toContain('.cm-editor[data-language="Go"]');
+    expect(css).toContain("--syn-go-dot: #112233");
+    expect(css).toContain("--syn-go-colon: #445566");
+    expect(css).toContain("--syn-go-block-comment: #778899");
+    expect(css).not.toContain("--syn-punct: #112233");
+    expect(css).not.toContain("--syn-comment: #778899");
+  });
+});

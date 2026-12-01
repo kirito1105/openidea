@@ -10,7 +10,7 @@ describe("Go semantic tokens", () => {
     [["static"], ["cm-sem-global", "cm-sem-static"]],
     [
       ["readonly", "static"],
-      ["cm-sem-constant", "cm-sem-static"],
+      ["cm-sem-constant", "cm-sem-go-package-constant", "cm-sem-static"],
     ],
     [
       ["constant", "static"],
@@ -78,7 +78,7 @@ describe("Go semantic tokens", () => {
     };
     const tree = support!.language.parser.parse(line);
     const ranges = semanticRanges(Text.of([line]), tokens, false, "go", tree);
-    const classes = ranges[0]?.className.split(" ");
+    const classes = ranges.find(({ from }) => from === line.indexOf(name))?.className.split(" ");
     expect(classes).toContain(type === "property" ? "cm-sem-property" : "cm-sem-function");
     expect(classes?.includes("cm-sem-go-function-value")).toBe(asValue);
   });
@@ -135,13 +135,12 @@ describe("Go semantic tokens", () => {
       "go",
       tree,
     );
-    expect(ranges.map((range) => range.className.includes("cm-sem-go-receiver"))).toEqual([
-      true,
-      true,
-      false,
-      false,
-      true,
-    ]);
+    expect(
+      ranges
+        .filter(({ source }) => !source)
+        .filter(({ className }) => className.includes("cm-sem-parameter"))
+        .map((range) => range.className.includes("cm-sem-go-receiver")),
+    ).toEqual([true, true, false, false, true]);
   });
 
   it("gives GoLand color attributes to shadowing, type declarations and labels", () => {
@@ -160,7 +159,117 @@ describe("Go semantic tokens", () => {
     }
   });
 
+  it.each([
+    ["type Exported struct{}", "Exported", "type", ["definition", "struct"], "exported-struct"],
+    ["var value local", "local", "type", ["interface"], "local-interface-reference"],
+    ["const (Max = 10)", "Max", "variable", ["definition", "readonly"], "exported-constant"],
+    ["func f() { if i := 0; i > 2 {} }", "i :=", "variable", ["definition"], "scope-variable"],
+    ["func f(v any) { switch x := v.(type) {} }", "x :=", "variable", ["definition"], "scope-variable"],
+    ["func f() { i := 1; i, j := 2, 3 }", "i, j", "variable", [], "short-reassignment"],
+    ["func f() { Callback() }", "Callback", "variable", ["static", "signature"], "exported-variable-call"],
+    ["func f() { s.callback() }", "callback", "property", ["signature"], "field-call"],
+  ])("classifies the GoLand color role in %s", async (line, marker, type, modifiers, role) => {
+    const support = await loadSupport(findLanguageDescription("Go", "test.go")!);
+    const from = line.indexOf(marker);
+    const length = marker.match(/^\w+/)![0].length;
+    const ranges = semanticRanges(
+      Text.of([line]),
+      { tokenTypes: [type], tokenModifiers: modifiers, data: [0, from, length, 0, (1 << modifiers.length) - 1] },
+      false,
+      "go",
+      support!.language.parser.parse(line),
+    );
+    expect(ranges.find((range) => range.from === from)?.className).toContain(`cm-sem-go-${role}`);
+  });
+
+  it("distinguishes bare package constant references from shadowing local constants", async () => {
+    const support = await loadSupport(findLanguageDescription("Go", "test.go")!);
+    const lines = [
+      "package demo",
+      "const Max = 3",
+      "func f() {",
+      "    const Max = Max + 1",
+      "    _ = Max",
+      "}",
+      "var n = Max",
+      "func g() {",
+      "    switch {",
+      "    case true:",
+      "        const Max = 1",
+      "        _ = Max",
+      "    default:",
+      "        _ = Max",
+      "    }",
+      "}",
+    ];
+    const doc = Text.of(lines);
+    const tokens = {
+      tokenTypes: ["variable"],
+      tokenModifiers: ["readonly"],
+      data: [3, 4, 6, 11, 13].flatMap((row) => [row, lines[row]!.lastIndexOf("Max"), 3, 0, 1]),
+    };
+    const ranges = semanticRanges(doc, tokens, false, "go", support!.language.parser.parse(doc.toString()));
+    const constants = ranges.filter(({ className }) => className.includes("cm-sem-constant"));
+    expect(constants.map(({ className }) => className.includes("cm-sem-go-exported-constant"))).toEqual([
+      true,
+      false,
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it("colors build constraints, struct tags, escapes and Go punctuation independently", async () => {
+    const support = await loadSupport(findLanguageDescription("Go", "test.go")!);
+    const lines = [
+      "//go:build (linux || windows)",
+      "package example",
+      "// See [T].",
+      "/* block */",
+      'type T struct { Field *string `json:"name" other` }',
+      'func f() { fmt.Println("\\n\\z", T{}); }',
+    ];
+    const text = lines.join("\n");
+    const tree = support!.language.parser.parse(text);
+    const ranges = semanticRanges(Text.of(lines), { tokenTypes: [], tokenModifiers: [], data: [] }, false, "go", tree);
+    const classified = ranges.map(({ from, to, className }) => [text.slice(from, to), className]);
+    expect(classified).toEqual(
+      expect.arrayContaining([
+        ["linux", "cm-sem-go-build-tag"],
+        ["||", "cm-sem-go-build-operator"],
+        ["(", "cm-sem-go-build-parentheses"],
+        ["T", "cm-sem-go-comment-reference"],
+        ["/* block */", "cm-sem-go-block-comment"],
+        ["json", "cm-sem-go-tag-key"],
+        [":", "cm-sem-go-tag-colon"],
+        ['"name"', "cm-sem-go-tag-value"],
+        [" other", "cm-sem-go-tag-text"],
+        ["\\n", "cm-sem-go-valid-escape"],
+        ["\\z", "cm-sem-go-invalid-escape"],
+        [".", "cm-sem-go-dot"],
+        [",", "cm-sem-go-comma"],
+        [";", "cm-sem-go-semicolon"],
+        ["*", "cm-sem-go-operator"],
+      ]),
+    );
+  });
+
   it("leaves missing server tokens to syntax highlighting", () => {
     expect(semanticRanges(doc, { tokenTypes: [], tokenModifiers: [], data: [] }, true, "go")).toEqual([]);
+  });
+
+  it("marks a plain identifier as fallback syntax only while it is outside a call", async () => {
+    const support = await loadSupport(findLanguageDescription("Go", "test.go")!);
+    const tokens = { tokenTypes: [], tokenModifiers: [], data: [] };
+    for (const [expr, fallback] of [
+      ["target", true],
+      ["target()", false],
+    ] as const) {
+      const line = `func f() { ${expr} }`;
+      const ranges = semanticRanges(Text.of([line]), tokens, false, "go", support!.language.parser.parse(line));
+      expect(
+        ranges.some(({ className, source }) => className === "cm-sem-go-plain-identifier" && source === "fallback"),
+      ).toBe(fallback);
+    }
   });
 });

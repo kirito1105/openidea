@@ -8454,6 +8454,11 @@ async fn gomod_files_are_served_by_gopls() {
     assert_eq!(init["rootUri"], json!(uri_of(&root)));
     // Same startup options as when a `.go` file launches the server first.
     assert_eq!(init["initializationOptions"]["semanticTokens"], json!(true));
+    let tokens = &init["capabilities"]["textDocument"]["semanticTokens"];
+    assert!(tokens["tokenTypes"].as_array().unwrap().contains(&json!("label")));
+    for modifier in ["interface", "struct", "shadowing"] {
+        assert!(tokens["tokenModifiers"].as_array().unwrap().contains(&json!(modifier)));
+    }
     // Pushed go.mod diagnostics surface with gopls as their source.
     gopls
         .peer()

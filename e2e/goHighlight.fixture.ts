@@ -24,6 +24,7 @@ const lines = [
   "  if true { println(id) }",
   "  localCall()",
   "}",
+  'type Demo struct { Field string `json:"field"` }',
 ];
 const types = ["variable", "namespace", "function", "method", "property", "type", "parameter"];
 const token = (row: number, name: string, type: string, modifiers = 0, start = 0) => [
@@ -75,6 +76,10 @@ style.textContent = schemeCss("dark", {
     "go.predefinedType": { foreground: "#CC7832" },
     "go.predefined": { foreground: "#CC7832" },
     "go.literalKeyword": { foreground: "#CC7832" },
+    "go.dot": { foreground: "#227733" },
+    "go.parentheses": { foreground: "#883399" },
+    "go.tagKey": { foreground: "#996622" },
+    "go.tagValue": { foreground: "#226699" },
   },
 });
 if (new URL(location.href).searchParams.has("import-goland")) {

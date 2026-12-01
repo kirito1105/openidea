@@ -35,6 +35,15 @@ test("Go methods and functions use the colors of their call or value role", asyn
   }
 });
 
+test("Go punctuation and struct tag fields can be colored independently", async ({ page }) => {
+  await page.goto("/e2e/goHighlight.html");
+  await expect(page.locator(".cm-sem-go-dot").first()).toHaveCSS("color", "rgb(34, 119, 51)");
+  await expect(page.locator(".cm-sem-go-parentheses").first()).toHaveCSS("color", "rgb(136, 51, 153)");
+  await expect(page.locator(".cm-sem-go-tag-key")).toHaveText("json");
+  await expect(page.locator(".cm-sem-go-tag-key")).toHaveCSS("color", "rgb(153, 102, 34)");
+  await expect(page.locator(".cm-sem-go-tag-value")).toHaveCSS("color", "rgb(34, 102, 153)");
+});
+
 test("an imported GoLand scheme colors Go tokens in the editor", async ({ page }) => {
   await page.goto("/e2e/goHighlight.html?import-goland");
   const pkg = page.locator(".cm-sem-namespace").filter({ hasText: /^farm$/ });

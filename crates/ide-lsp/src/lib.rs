@@ -1201,6 +1201,14 @@ impl LspManager {
         }
         if server.name == "gopls" {
             params["capabilities"]["experimental"]["interactiveResolve"] = json!({ "inputTypes": ["string"] });
+            // gopls emits these Go-specific roles only when the client advertises them.
+            let tokens = &mut params["capabilities"]["textDocument"]["semanticTokens"];
+            if let Some(types) = tokens["tokenTypes"].as_array_mut() {
+                types.push(json!("label"));
+            }
+            if let Some(modifiers) = tokens["tokenModifiers"].as_array_mut() {
+                modifiers.extend([json!("interface"), json!("struct"), json!("shadowing")]);
+            }
         }
         if server.name == "csharp-ls" {
             params["capabilities"]["experimental"]["csharp"]["metadataUris"] = json!(true);

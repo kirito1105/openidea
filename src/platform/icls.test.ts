@@ -834,7 +834,7 @@ describe("GoLand editor schemes", () => {
     });
   });
 
-  it("does not apply an unsupported short-declaration style to every local variable", () => {
+  it("imports an independent short-declaration reassignment style", () => {
     const { scheme, skipped } = parseIcls(
       `<scheme name="Go copy" parent_scheme="Islands Dark">
       <attributes><option name="GO_REASSIGNMENT_IN_SHORT_VAR_DECLARATION"><value>
@@ -844,7 +844,8 @@ describe("GoLand editor schemes", () => {
       "Go copy",
       "Go",
     );
-    expect(skipped).toBe(1);
+    expect(skipped).toBe(0);
+    expect(scheme.attributes["go.shortReassignment"]?.foreground).toBe("#ff0000");
     expect(scheme.attributes["go.identifier"]).toBeUndefined();
   });
 

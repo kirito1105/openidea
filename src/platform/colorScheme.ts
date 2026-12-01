@@ -7,6 +7,7 @@
  *
  * Attribute ids are stable (they key `editor.colorOverrides[scheme][id]`).
  */
+import { GO_COLOR_ITEMS, goColorFallbacks } from "./goColorScheme";
 import tokensCss from "@/styles/tokens.css?raw";
 import type { CustomColorSchemes, TextAttributesOverride } from "./editorSettings";
 import { BUILTIN_THEMES, isBuiltinTheme, themeKind, type BuiltinThemeId } from "./themes";
@@ -19,6 +20,8 @@ export const SCHEMES: ReadonlyArray<{ id: SchemeId; name: string }> = BUILTIN_TH
 }));
 
 export interface AttributeDef {
+  /** Kept for persisted color settings that have no dedicated row. */
+  hidden?: true;
   id: string;
   name: string;
   /** Tree path below the root, e.g. ["Language Defaults", "Comments"]. */
@@ -445,7 +448,6 @@ const JS = "JavaScript and TypeScript";
 const SCHEME_LANGUAGES = {
   csharp: "C#",
   cpp: "C/C++",
-  go: "Go",
   java: "Java",
   javascript: JS,
   julia: "Julia",
@@ -453,7 +455,7 @@ const SCHEME_LANGUAGES = {
   php: "PHP",
 } as const;
 /** Languages that scope their overrides into a per-language editor block; Python ships its own attributes. */
-const SCHEME_LANGUAGE_SCOPES = { ...SCHEME_LANGUAGES, python: "Python" } as const;
+const SCHEME_LANGUAGE_SCOPES = { ...SCHEME_LANGUAGES, go: "Go", python: "Python" } as const;
 /** `data-language` of the editors a page styles, where they are not the page's own name. */
 const SCHEME_EDITORS: Record<string, readonly string[]> = {
   [JS]: ["JavaScript", "JSX", "TypeScript", "TSX", "Angular TypeScript"],
@@ -473,25 +475,19 @@ export const ATTRIBUTES: readonly AttributeDef[] = [
       language,
     })),
   ),
-  ...[
-    syn(
-      "go.exportedFunctionDeclaration",
-      "Identifiers › Exported function declaration or value",
-      ["Go"],
-      "go-exported-function",
-      {
-        inherit: "function",
-      },
-    ),
-    syn("go.exportedFunctionCall", "Identifiers › Exported function call", ["Go"], "go-exported-function-call", {
-      inherit: "function-call",
+  ...GO_COLOR_ITEMS.map(([, id, name, token, inherit]) => ({
+    ...syn(`go.${id}`, name, ["Go"], token, {
+      inherit,
+      ...(id === "constant" || id === "exportedConstant" || id === "packageConstant" ? { defaultItalic: true } : {}),
     }),
-    syn("go.exportedField", "Identifiers › Exported field", ["Go"], "go-exported-field", { inherit: "property" }),
-    syn("go.receiver", "Identifiers › Method receiver", ["Go"], "go-receiver", { inherit: "param" }),
-    syn("go.shadowing", "Identifiers › Shadowing variable", ["Go"], "go-shadowing", { inherit: "variable" }),
-    syn("go.label", "Identifiers › Label", ["Go"], "go-label", { inherit: "variable" }),
-    syn("go.typeDeclaration", "Classes › Type declaration", ["Go"], "go-type-declaration", { inherit: "type" }),
-  ].map((attr) => ({ ...attr, language: "Go" })),
+    language: "Go",
+  })),
+  ...BASE_ATTRIBUTES.filter(
+    (attr) =>
+      attr.path[0] === LD &&
+      !/^(semantic|bracket)\d$/.test(attr.id) &&
+      !GO_COLOR_ITEMS.some(([, id]) => id === attr.id),
+  ).map((attr) => ({ ...attr, id: `go.${attr.id}`, path: ["Go"], language: "Go", hidden: true as const })),
   // WebStorm's JavaScript / TypeScript page: the whole `@Name` of a decorator, and module-level functions.
   { ...syn("javascript.decorator", "Decorator", [JS], "decorator"), language: JS },
   {
@@ -968,9 +964,12 @@ export function resolvedAttribute(
   }
 
   const token = attr.token;
+  const inheritedTokens =
+    attr.language === "Go" && token ? goColorFallbacks(token) : attr.inherit ? [attr.inherit] : [];
   // An inheriting token's own value, else its parent's.
   const syn = (suffix: string) =>
-    vars.get(`--syn-${token}${suffix}`) ?? (attr.inherit ? vars.get(`--syn-${attr.inherit}${suffix}`) : undefined);
+    vars.get(`--syn-${token}${suffix}`) ??
+    inheritedTokens.map((parent) => vars.get(`--syn-${parent}${suffix}`)).find((value) => value !== undefined);
   const foreground = attr.fg ? (attr.inherit ? syn("") : vars.get(attr.fg)) : undefined;
   const background = attr.bg ? vars.get(attr.bg) : token ? syn("-bg") : undefined;
   const stripe = attr.stripe ? vars.get(attr.stripe) : undefined;

@@ -41,6 +41,7 @@ import {
   customSchemes,
   type AttributeDef,
 } from "@/platform/colorScheme";
+import { goColorFallbacks } from "@/platform/goColorScheme";
 import { HEX_COLOR } from "../../model/schema";
 import { Row, Select } from "../../components/Form";
 import { useSetting } from "../../components/context";
@@ -82,6 +83,7 @@ function ancestorKeys(attr: AttributeDef): string[] {
 function buildTree(): Node[] {
   const roots: Node[] = [];
   for (const attr of ATTRIBUTES) {
+    if (attr.hidden) continue;
     const parts = attr.name.split(" › ");
     let level = roots;
     let key = "";
@@ -195,10 +197,9 @@ function tokenStyle(attr: AttributeDef | undefined): CSSProperties {
   const bold = attr.defaultBold ? "var(--fw-code-bold, 700)" : "inherit";
   const effect = attr.defaultEffect === "underline" ? "underline" : "none";
   // An inheriting token shows its parent's values while its own are unset.
+  const parents = attr.language === "Go" ? goColorFallbacks(t) : attr.inherit ? [attr.inherit] : [];
   const v = (suffix: string, fallback?: string) =>
-    attr.inherit
-      ? `var(--syn-${t}${suffix}, var(--syn-${attr.inherit}${suffix}${fallback ? `, ${fallback}` : ""}))`
-      : `var(--syn-${t}${suffix}${fallback ? `, ${fallback}` : ""})`;
+    [t, ...parents].reduceRight((value, token) => `var(--syn-${token}${suffix}${value ? `, ${value}` : ""})`, fallback);
   return {
     color: v(""),
     fontWeight: v("-bold", bold) as CSSProperties["fontWeight"],
@@ -865,62 +866,67 @@ const SAMPLES: Record<string, CodeSample> = {
       [["// Retry a greeting", "go.lineComment"]],
       [
         ["const ", "go.keyword"],
-        ["MaxRetries", "go.constant"],
+        ["MaxRetries", "go.exportedConstant"],
         [" = ", "go.operator"],
         ["3", "go.number"],
       ],
       [
         ["var ", "go.keyword"],
-        ["DefaultName", "go.globalVariable"],
+        ["DefaultName", "go.exportedVariable"],
         [" = ", "go.operator"],
         ['"Go"', "go.string"],
       ],
       [
         ["type ", "go.keyword"],
-        ["Greeter", "go.typeDeclaration"],
+        ["Greeter", "go.exportedStruct"],
         [" struct ", "go.keyword"],
-        ["{", "go.operator"],
+        ["{", "go.braces"],
       ],
       [
         ["    Name", "go.exportedField"],
         [" string", "go.predefinedType"],
+        [" `"],
+        ["json", "go.tagKey"],
+        [":", "go.tagColon"],
+        ['"name"', "go.tagValue"],
+        ["`"],
       ],
-      [["}", "go.operator"]],
+      [["}", "go.braces"]],
       [
         ["func ", "go.keyword"],
-        ["(", "go.operator"],
+        ["(", "go.parentheses"],
         ["g", "go.receiver"],
-        [" Greeter", "go.className"],
-        [") ", "go.operator"],
+        [" Greeter", "go.exportedStructReference"],
+        [") ", "go.parentheses"],
         ["Greet", "go.exportedFunctionDeclaration"],
-        ["(", "go.operator"],
+        ["(", "go.parentheses"],
         ["count", "go.parameter"],
         [" int", "go.predefinedType"],
-        [") ", "go.operator"],
+        [") ", "go.parentheses"],
         ["string", "go.predefinedType"],
-        [" {", "go.operator"],
+        [" {", "go.braces"],
       ],
       [
         ["    message", "go.identifier"],
         [" := ", "go.operator"],
         ["fmt", "go.packageReference"],
-        [".", "go.operator"],
+        [".", "go.dot"],
         ["Sprintf", "go.exportedFunctionCall"],
-        ["(", "go.operator"],
+        ["(", "go.parentheses"],
         ['"Hello, %s', "go.string"],
         ["\\n", "go.escape"],
         ['"', "go.string"],
-        [", ", "go.operator"],
+        [", ", "go.comma"],
         ["g", "go.receiver"],
-        [".", "go.operator"],
+        [".", "go.dot"],
         ["Name", "go.exportedField"],
-        [")", "go.operator"],
+        [")", "go.parentheses"],
       ],
       [
         ["    return ", "go.keyword"],
         ["message", "go.identifier"],
       ],
-      [["}", "go.operator"]],
+      [["}", "go.braces"]],
     ],
   },
   "JavaScript and TypeScript": {

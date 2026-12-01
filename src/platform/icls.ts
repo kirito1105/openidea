@@ -11,6 +11,7 @@ import {
 import { isBuiltinTheme, themeKind } from "./themes";
 import type { CustomColorScheme, CustomColorSchemes, TextAttributesOverride } from "./editorSettings";
 import { iclsColor } from "./iclsColor";
+import { GO_COLOR_ITEMS } from "./goColorScheme";
 import { DARCULA_ATTRIBUTES } from "./iclsDarcula";
 
 // Many language keys share the editor's language-default tokens.
@@ -76,48 +77,7 @@ const ATTRIBUTE_NAMES: Record<string, string> = {
   REGEXP: "regexp",
 };
 // GoLand uses its own keys even when their fallback is a language default.
-const GO_ATTRIBUTE_NAMES = {
-  GO_KEYWORD: "go.keyword",
-  GO_NUMBER: "go.number",
-  GO_STRING: "go.string",
-  GO_VALID_STRING_ESCAPE: "go.escape",
-  GO_LINE_COMMENT: "go.lineComment",
-  GO_BLOCK_COMMENT: "go.lineComment",
-  GO_COMMENT_KEYWORD: "go.docCommentTag",
-  GO_IDENTIFIER: "go.identifier",
-  GO_LOCAL_VARIABLE: "go.identifier",
-  GO_SHADOWING_VARIABLE: "go.shadowing",
-  GO_FUNCTION_PARAMETER: "go.parameter",
-  GO_METHOD_RECEIVER: "go.receiver",
-  GO_PACKAGE: "go.packageReference",
-  GO_PACKAGE_EXPORTED_VARIABLE: "go.globalVariable",
-  GO_PACKAGE_LOCAL_VARIABLE: "go.globalVariable",
-  GO_PACKAGE_EXPORTED_CONSTANT: "go.constant",
-  GO_PACKAGE_LOCAL_CONSTANT: "go.constant",
-  GO_LOCAL_CONSTANT: "go.constant",
-  GO_STRUCT_EXPORTED_MEMBER: "go.exportedField",
-  GO_STRUCT_LOCAL_MEMBER: "go.field",
-  GO_EXPORTED_FUNCTION: "go.exportedFunctionDeclaration",
-  GO_LOCAL_FUNCTION: "go.functionDeclaration",
-  GO_EXPORTED_FUNCTION_CALL: "go.exportedFunctionCall",
-  GO_LOCAL_FUNCTION_CALL: "go.functionCall",
-  GO_BUILTIN_VARIABLE: "go.predefined",
-  GO_BUILTIN_CONSTANT: "go.predefined",
-  GO_BUILTIN_FUNCTION_CALL: "go.predefinedFunction",
-  GO_BUILTIN_TYPE_REFERENCE: "go.predefinedType",
-  GO_TYPE_SPECIFICATION: "go.typeDeclaration",
-  GO_PACKAGE_EXPORTED_STRUCT: "go.typeDeclaration",
-  GO_PACKAGE_LOCAL_STRUCT: "go.typeDeclaration",
-  GO_PACKAGE_EXPORTED_INTERFACE: "go.typeDeclaration",
-  GO_PACKAGE_LOCAL_INTERFACE: "go.typeDeclaration",
-  GO_TYPE_REFERENCE: "go.className",
-  GO_EXPORTED_STRUCT_REFERENCE: "go.className",
-  GO_LOCAL_STRUCT_REFERENCE: "go.className",
-  GO_EXPORTED_INTERFACE_REFERENCE: "go.className",
-  GO_LOCAL_INTERFACE_REFERENCE: "go.className",
-  GO_LABEL: "go.label",
-  GO_OPERATOR: "go.operator",
-} as const;
+const GO_ATTRIBUTE_NAMES = Object.fromEntries(GO_COLOR_ITEMS.map(([key, id]) => [key, `go.${id}`]));
 Object.assign(ATTRIBUTE_NAMES, GO_ATTRIBUTE_NAMES);
 
 // GoLand's GoDarcula.xml contributes these colors to Darcula and Islands Dark.
@@ -129,6 +89,7 @@ const GO_DARK_COLORS: Record<string, string> = {
   "go.receiver": "#4eade5",
   "go.shadowing": "#7dbda2",
   "go.predefined": "#cc7832",
+  "go.builtinConstant": "#cc7832",
   "go.predefinedFunction": "#cc7832",
   "go.predefinedType": "#cc7832",
   "go.literalKeyword": "#cc7832",
