@@ -175,6 +175,23 @@ describe("Go semantic tokens", () => {
     ).toEqual([true, true, false, false, true]);
   });
 
+  it("colors receiver references in signatures before same-named nested parameters come into scope", async () => {
+    expect(
+      await goRoles(
+        'import "unsafe"; type T struct{ a byte }; func (recv T) f() { _ = func(recv [unsafe.Sizeof(recv)]int) { _ = recv }; var _ func(recv [unsafe.Sizeof(recv)]int); type _ interface{ M(recv int) } }',
+        [
+          ["recv", "parameter", ["definition", "struct"]],
+          ["recv", "parameter", ["definition", "array", "shadowing"]],
+          ["recv", "parameter", ["struct"]],
+          ["recv", "parameter", ["array"]],
+          ["recv", "parameter", ["definition", "array"]],
+          ["recv", "parameter", ["struct"]],
+          ["recv", "parameter", ["definition", "number"]],
+        ],
+      ),
+    ).toEqual([["receiver"], [], ["receiver"], [], [], ["receiver"], []]);
+  });
+
   it("gives GoLand color attributes to shadowing, type declarations and labels", () => {
     const cases = [
       ["variable", "shadowing", "shadowing"],
@@ -358,6 +375,58 @@ describe("Go semantic tokens", () => {
     ).toEqual([[], ["shadowing"], [], ["shadowing"], ["shadowing"], ["shadowing"], ["shadowing"], []]);
   });
 
+  it("excludes imports from variable shadowing while preserving shadowing of locals", async () => {
+    expect(
+      await goRoles(
+        'import (pkgAlias "fmt"; "math/rand/v2"); func f() { pkgAlias.Println(rand.Int()); pkgAlias := 1; _ = pkgAlias; { pkgAlias := 2; _ = pkgAlias }; if rand := 1; rand > 0 {} }; func g(pkgAlias int) { { pkgAlias := 3; _ = pkgAlias } }',
+        [
+          ["pkgAlias", "namespace"],
+          ["rand", "namespace"],
+          ["pkgAlias", "namespace"],
+          ["rand", "namespace"],
+          ["pkgAlias", "variable", ["definition", "number", "shadowing"]],
+          ["pkgAlias", "variable", ["number"]],
+          ["pkgAlias", "variable", ["definition", "number", "shadowing"]],
+          ["pkgAlias", "variable", ["number"]],
+          ["rand", "variable", ["definition", "number", "shadowing"]],
+          ["rand", "variable", ["number"]],
+          ["pkgAlias", "parameter", ["definition", "number", "shadowing"]],
+          ["pkgAlias", "variable", ["definition", "number", "shadowing"]],
+          ["pkgAlias", "variable", ["number"]],
+        ],
+      ),
+    ).toEqual([
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      ["shadowing"],
+      ["shadowing"],
+      ["scope-variable"],
+      ["scope-variable"],
+      [],
+      ["shadowing"],
+      ["shadowing"],
+    ]);
+  });
+
+  it("does not guess an implicit package name from the last import path component", async () => {
+    expect(
+      await goRoles(
+        'import "example.test/other"; func f() { packageName.Run(); other := 0; { other := 1; _ = other }; _ = other }',
+        [
+          ["packageName", "namespace"],
+          ["other", "variable", ["definition", "number"]],
+          ["other", "variable", ["definition", "number", "shadowing"]],
+          ["other", "variable", ["number"]],
+          ["other", "variable", ["number"]],
+        ],
+      ),
+    ).toEqual([[], [], ["shadowing"], ["shadowing"], []]);
+  });
+
   it("distinguishes bare package constant references from shadowing local constants", async () => {
     const support = await loadSupport(findLanguageDescription("Go", "test.go")!);
     const lines = [
@@ -439,11 +508,11 @@ describe("Go semantic tokens", () => {
     const doc = Text.of(["const Exported = 1", "const internal = 2", "func f() { const local = 3 }"]);
     const tokens = { tokenTypes: [], tokenModifiers: [], data: [] };
     const ranges = semanticRanges(doc, tokens, false, "go", support!.language.parser.parse(doc.toString()));
-    expect(ranges.filter(({ source }) => source === "fallback").map(({ className }) => className)).toEqual([
-      "cm-sem-go-exported-constant",
-      "cm-sem-go-package-constant",
-      "cm-sem-go-local-constant",
-    ]);
+    expect(
+      ranges
+        .filter(({ source, className }) => source === "fallback" && className.endsWith("-constant"))
+        .map(({ className }) => className),
+    ).toEqual(["cm-sem-go-exported-constant", "cm-sem-go-package-constant", "cm-sem-go-local-constant"]);
   });
 
   it("marks a plain identifier as fallback syntax only while it is outside a call", async () => {

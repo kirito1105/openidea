@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeAction } from "@/platform/actions";
 import { CLEAR_COLOR, _setSchemeSource, resolvedAttribute } from "@/platform/colorScheme";
+import { GO_COLOR_ITEMS } from "@/platform/goColorScheme";
 import { setLocale } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
 import { DEFAULT_SETTINGS } from "../model/schema";
@@ -287,6 +288,28 @@ describe("doc comment scheme attributes", () => {
 });
 
 describe("Go scheme attributes", () => {
+  it("shows a clickable preview example styled by every Go attribute", () => {
+    // jsdom cannot scroll the virtualized tree, so give it room to mount every row.
+    const viewport = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(2400);
+    try {
+      schemePage("editor.colorScheme.go");
+      const preview = screen.getByLabelText("Color scheme preview");
+      const tree = screen.getByRole("tree", { name: "Color scheme attributes" });
+      const examples = new Map<string, HTMLElement>();
+      for (const span of preview.querySelectorAll<HTMLElement>("code > span")) {
+        const token = span.style.color.match(/^var\(--syn-([^,)]+)/)?.[1];
+        if (token && !examples.has(token)) examples.set(token, span);
+      }
+      expect(GO_COLOR_ITEMS.filter(([, , , token]) => !examples.has(token)).map(([, , label]) => label)).toEqual([]);
+      for (const [, id, , token] of GO_COLOR_ITEMS) {
+        act(() => fireEvent.click(examples.get(token)!));
+        expect(tree.querySelector('[aria-selected="true"]')).toHaveAttribute("data-tree-key", `go.${id}`);
+      }
+    } finally {
+      viewport.mockRestore();
+    }
+  });
+
   it("translates the attribute tree and preview selection in Chinese", async () => {
     await act(async () => {
       await setLocale("zh");
@@ -339,6 +362,37 @@ describe("Go scheme attributes", () => {
     expect(preview.style.getPropertyValue("--syn-go-dot-bold")).toBe("var(--fw-code-bold, 700)");
     expect(preview.style.getPropertyValue("--syn-go-comma-bold")).toBe("");
     expect(preview.style.getPropertyValue("--syn-punct-bold")).toBe("");
+  });
+
+  it("shows a cleared inherited effect color as unset and keeps its effect style", () => {
+    act(() => {
+      stage("editor.colorScheme", "global", "editor.customSchemes", {
+        "custom-clear": {
+          name: "Cleared effect color",
+          parent: "dark",
+          attributes: { "go.dot": { effect: "underline", effectColor: CLEAR_COLOR } },
+        },
+      });
+      stage("editor.colorScheme", "global", "editor.colorScheme", "custom-clear");
+    });
+    schemePage("editor.colorScheme.go");
+    const preview = screen.getByLabelText("Color scheme preview");
+    act(() => fireEvent.click(within(preview).getAllByText(".")[0]!));
+
+    const color = screen.getByRole("checkbox", { name: "Effects" });
+    expect(color).not.toBeChecked();
+    expect(screen.queryByRole("textbox", { name: "Effects hex" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Effect style" })).toBeChecked();
+    expect(preview.style.getPropertyValue("--syn-go-dot-effect")).toBe(`underline ${CLEAR_COLOR}`);
+
+    act(() => fireEvent.click(color));
+    expect(screen.getByRole("textbox", { name: "Effects hex" })).toHaveValue("#808080");
+    expect(preview.style.getPropertyValue("--syn-go-dot-effect")).toBe("underline #808080");
+
+    act(() => fireEvent.click(color));
+    expect(color).not.toBeChecked();
+    expect(value("colorOverrides")).toEqual({});
+    expect(preview.style.getPropertyValue("--syn-go-dot-effect")).toBe(`underline ${CLEAR_COLOR}`);
   });
 });
 

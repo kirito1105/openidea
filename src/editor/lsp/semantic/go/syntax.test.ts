@@ -22,11 +22,13 @@ describe("Go syntax colors", () => {
     ]);
   });
 
-  it("colors builtin calls that the Go parser can identify directly", async () => {
-    const source = "package p\nfunc f() { make([]int, 2); new([]int); pkg.make(2); pkg.new(2); new(2) }";
-    expect(await highlights(source, ["builtin-function-call"])).toEqual([
-      ["make", "builtin-function-call"],
-      ["new", "builtin-function-call"],
+  it("uses the package color for the dot import and the dot color in an expression", async () => {
+    const source = 'package p\nimport . "math"\nvar _ = p.Value';
+    const support = await loadSupport(findLanguageDescription("Go", "test.go")!);
+    const ranges = goSyntaxRanges(support!.language.parser.parse(source), Text.of(source.split("\n")));
+    expect(ranges.filter(({ from, to }) => source.slice(from, to) === ".").map(({ className }) => className)).toEqual([
+      "cm-sem-namespace",
+      "cm-sem-go-dot",
     ]);
   });
 

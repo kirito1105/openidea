@@ -2,6 +2,7 @@ import type { Text } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import type { SemanticTokens } from "@/platform/ipc";
 import { registerLanguageSemantics, type LanguageSemantics, type SemanticRange } from "../languages";
+import { packageDeclaration, syntacticColor } from "./fallback";
 import { goSyntaxRanges } from "./syntax";
 
 // A selector is a callee only at its selected name, and a call's arguments
@@ -28,41 +29,36 @@ function isCallTarget(name: SyntaxNode, allowTypeArgs = false): boolean {
   return false;
 }
 
-function isMethodReceiver(name: SyntaxNode, doc: Text): boolean {
+function isMethodReceiver(name: SyntaxNode, doc: Text, declaration: boolean): boolean {
   const spelling = doc.sliceString(name.from, name.to);
   for (let scope = name.parent; scope; scope = scope.parent) {
     if (scope.name === "MethodDecl") {
       const receiver = scope.getChild("Parameters")?.getChild("Parameter")?.getChild("DefName");
-      return !!receiver && doc.sliceString(receiver.from, receiver.to) === spelling;
+      return (
+        !!receiver &&
+        (declaration ? receiver.from === name.from : doc.sliceString(receiver.from, receiver.to) === spelling)
+      );
     }
-    if (scope.name === "FunctionLiteral" || scope.name === "FunctionType") {
-      const declaresName = scope
-        .getChildren("Parameters")
-        .some((parameters) =>
-          parameters
-            .getChildren("Parameter")
-            .some((parameter) =>
-              parameter.getChildren("DefName").some((decl) => doc.sliceString(decl.from, decl.to) === spelling),
-            ),
-        );
-      if (declaresName) return false;
-    }
+    if (scope.name !== "FunctionLiteral" || declaration) continue;
+    // Parameters come into scope in the function body, after any references in the signature.
+    const body = scope.getChild("Block");
+    if (!body || name.from < body.from) continue;
+    const declaresName = scope
+      .getChildren("Parameters")
+      .some((parameters) =>
+        parameters
+          .getChildren("Parameter")
+          .some((parameter) =>
+            parameter.getChildren("DefName").some((decl) => doc.sliceString(decl.from, decl.to) === spelling),
+          ),
+      );
+    if (declaresName) return false;
   }
   return false;
 }
 
 const definedTypes = new Set(["type", "struct", "interface"]);
 const scopedStatements = new Set(["IfStatement", "ForStatement", "SwitchStatement", "TypeSwitchStatement"]);
-
-function packageDeclaration(node: SyntaxNode | undefined): boolean {
-  if (node?.name !== "DefName") return false;
-  let parent = node.parent;
-  if (parent?.name === "VarSpec" || parent?.name === "ConstSpec") {
-    parent = parent.parent;
-    if (parent?.name === "SpecList") parent = parent.parent;
-  }
-  return (parent?.name === "VarDecl" || parent?.name === "ConstDecl") && parent.parent?.name === "SourceFile";
-}
 
 // gopls marks constants as readonly but only gives package variables the static modifier.
 function packageConstantReferences(tree: Tree, doc: Text): Map<string, string> {
@@ -127,7 +123,9 @@ function caseEnd(header: SyntaxNode): number {
   return header.parent!.to;
 }
 
-function bindingScopes(name: SyntaxNode, isVariable: boolean): { from: number; to: number }[] {
+type BindingScope = { from: number; to: number };
+
+function bindingScopes(name: SyntaxNode, isVariable: boolean): BindingScope[] {
   const declaration = name.parent;
   if (!declaration) return [];
   if (declaration.name === "TypeSwitchStatement") {
@@ -149,7 +147,58 @@ function bindingScopes(name: SyntaxNode, isVariable: boolean): { from: number; t
   return [];
 }
 
-type Binding = { from: number; to: number; role: string | undefined };
+type Binding = BindingScope & { role: string | undefined };
+
+const signatureScopes = new Set(["FunctionDecl", "MethodDecl", "FunctionLiteral", "TypeSpec"]);
+
+function signatureBindingScope(name: SyntaxNode): BindingScope | undefined {
+  for (let parent = name.parent; parent; parent = parent.parent) {
+    if (parent.name === "FunctionType" || parent.name === "MethodElem") return undefined;
+    if (signatureScopes.has(parent.name))
+      return parent.name === "TypeSpec" ? parent : (parent.getChild("Block") ?? undefined);
+  }
+  return undefined;
+}
+
+function importedNameBindings(tree: Tree, doc: Text, tokens: SemanticTokens, declarationMask: number) {
+  const imported = new Map<string, BindingScope[]>();
+  const { data, tokenTypes } = tokens;
+  const namespace = tokenTypes.indexOf("namespace");
+  if (namespace < 0) return imported;
+
+  // The server reports the real name even when it occurs inside an import path.
+  for (let i = 0; i + 4 < data.length; i += 5) {
+    if (data[i + 3] !== namespace) continue;
+    const row = data[i]! + 1;
+    if (row < 1 || row > doc.lines) continue;
+    const from = doc.line(row).from + data[i + 1]!;
+    const name = tree.resolveInner(from, 1);
+    if (name.parent?.name === "ImportSpec") imported.set(doc.sliceString(from, from + data[i + 2]!), []);
+  }
+  if (!imported.size) return imported;
+
+  for (let i = 0; i + 4 < data.length; i += 5) {
+    if ((data[i + 4]! & declarationMask) === 0) continue;
+    const type = tokenTypes[data[i + 3]!];
+    if (type !== "variable" && type !== "parameter" && type !== "type" && type !== "typeParameter") continue;
+    const row = data[i]! + 1;
+    if (row < 1 || row > doc.lines) continue;
+    const from = doc.line(row).from + data[i + 1]!;
+    const scopes = imported.get(doc.sliceString(from, from + data[i + 2]!));
+    if (!scopes) continue;
+    const name = tree.resolveInner(from, 1);
+    if (type === "parameter" || type === "typeParameter") {
+      const scope = signatureBindingScope(name);
+      if (scope) scopes.push(scope);
+    } else if (name.name === "DefName") {
+      scopes.push(...bindingScopes(name, type === "variable"));
+    } else {
+      // Keep the server's answer if the parser could not locate a declaration.
+      scopes.push({ from, to: doc.length });
+    }
+  }
+  return imported;
+}
 
 function symbolKinds(tree: Tree, doc: Text, tokens?: SemanticTokens): Map<string, string> {
   const kinds = packageConstantReferences(tree, doc);
@@ -170,6 +219,7 @@ function symbolKinds(tree: Tree, doc: Text, tokens?: SemanticTokens): Map<string
   const variableBindings = new Map<string, Binding[]>();
   const typeBindings = new Map<string, Binding[]>();
   const references: number[] = [];
+  let importedBindings: Map<string, BindingScope[]> | undefined;
   let hasColoredBinding = false;
 
   // gopls provides scope information on definitions, and reports the underlying
@@ -196,8 +246,14 @@ function symbolKinds(tree: Tree, doc: Text, tokens?: SemanticTokens): Map<string
     let role: string | undefined;
     if (isVariable) {
       if (packageDeclaration(name)) continue;
-      if ((mods & shadowingMask) !== 0) role = "shadowing";
-      else if (scopeDeclared(name)) role = "scope-variable";
+      if ((mods & shadowingMask) !== 0) {
+        importedBindings ??= importedNameBindings(tree, doc, tokens, declarationMask);
+        const scopes = importedBindings.get(spelling);
+        if (scopes && !scopes.some((scope) => scope.from <= from && to <= scope.to)) {
+          kinds.set(`${from}:${to}`, "shadows-import");
+        } else role = "shadowing";
+      }
+      if (!role && scopeDeclared(name)) role = "scope-variable";
     } else {
       const spec = name.parent;
       if (spec?.name !== "TypeSpec") continue;
@@ -253,7 +309,7 @@ function goVariableRole(
   if (name && isCallTarget(name))
     return atPackage ? (exported ? "exported-variable-call" : "package-variable-call") : "local-variable-call";
   if (atPackage) return exported ? "exported-variable" : "package-variable";
-  if (modifiers.includes("shadowing") || kind === "shadowing") return "shadowing";
+  if (kind === "shadowing" || (kind !== "shadows-import" && modifiers.includes("shadowing"))) return "shadowing";
   if ((declaration && scopeDeclared(name)) || kind === "scope-variable") return "scope-variable";
   return undefined;
 }
@@ -265,8 +321,9 @@ const goSemantics: LanguageSemantics = {
     const ranges: SemanticRange[] = [];
     tree.iterate({
       enter({ name, from, to, node }) {
-        if (name === "DefName" && node.parent?.name === "PackageClause") {
-          ranges.push({ from, to, className: "cm-sem-namespace", source: "fallback" });
+        const className = syntacticColor(node, doc);
+        if (className) {
+          ranges.push({ from, to, className, source: "fallback" });
         } else if (name === "DefName" && node.parent?.name === "ConstSpec") {
           const role = constantRole(packageDeclaration(node), /^\p{Lu}/u.test(doc.sliceString(from, from + 2)));
           ranges.push({ from, to, className: `cm-sem-go-${role}`, source: "fallback" });
@@ -312,7 +369,7 @@ const goSemantics: LanguageSemantics = {
       if (role) add(role);
     }
     if (type === "parameter") {
-      if (name?.from === from && isMethodReceiver(name, doc)) add("receiver");
+      if (name?.from === from && isMethodReceiver(name, doc, declaration)) add("receiver");
     }
     if (definedTypes.has(type) && builtin && !declaration) add("builtin-type-reference");
     if (definedTypes.has(type) && !builtin) {

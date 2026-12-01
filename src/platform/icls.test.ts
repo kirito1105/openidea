@@ -775,6 +775,90 @@ describe("annotation colour (#6108)", () => {
 });
 
 describe("GoLand editor schemes", () => {
+  it.each([
+    ["High contrast", "#000000", "#54b33e"],
+    ["Colorful Darcula", "#2b2b2b", "#30be47"],
+    ["Darcula Contrast", "#1e1f22", "#6a8759"],
+    ["Monokai", "#272822", "#e6db74"],
+    ["Solarized (dark)", "#042029", "#2aa198"],
+    ["Solarized (light)", "#fdf6e3", "#2aa198"],
+  ])("restores the bundled GoLand %s parent for a sparse export", (parent, background, string) => {
+    const xml = `<scheme name="Copy" parent_scheme="${parent}"/>`;
+    const { scheme } = parseIcls(xml, "Copy", "Go");
+    expect(scheme.attributes.text?.background).toBe(background);
+    expect(scheme.attributes["go.string"]?.foreground).toBe(string);
+  });
+
+  it("keeps the default editor foreground dynamic for a native Go attribute with no foreground", () => {
+    const { scheme } = parseIcls('<scheme name="Audit" parent_scheme="Darcula"/>', "Audit", "Go");
+    expect(scheme.attributes["go.dot"]?.foreground).toBe(CLEAR_COLOR);
+    const customs = { "custom-go": scheme };
+    const css = schemeCss("custom-go", { "custom-go": { text: { foreground: "#f1e2d3" } } }, null, customs);
+    expect(css).toContain("--fg-editor: #f1e2d3 !important;");
+    expect(css).toContain("--syn-go-dot: var(--fg-editor) !important;");
+    expect(parseIcls(exportIcls("custom-go", customs)).scheme.attributes["go.dot"]?.foreground).toBe(CLEAR_COLOR);
+  });
+
+  it("round trips clearing a Go foreground independently of its language default", () => {
+    const xml = exportIcls("dark", {}, { "go.keyword": { foreground: CLEAR_COLOR } });
+    const { scheme } = parseIcls(xml);
+    const { id, customs } = importScheme({}, scheme);
+    expect(customSchemes(customs)[id]?.attributes["go.keyword"]?.foreground).toBe(CLEAR_COLOR);
+    expect(resolvedAttribute(id, "go.keyword", customs).foreground).toBe(CLEAR_COLOR);
+    expect(resolvedAttribute(id, "keyword", customs).foreground).toBe("#cf8e6d");
+  });
+
+  it("round trips clearing the color of a Go effect without turning its style off", () => {
+    const { scheme } = parseIcls(`<scheme parent_scheme="Islands Dark"><attributes>
+      <option name="GO_METHOD_RECEIVER"><value>
+        <option name="EFFECT_COLOR" value="123456"/><option name="EFFECT_TYPE" value="1"/>
+      </value></option>
+    </attributes></scheme>`);
+    const { id, customs } = importScheme({}, scheme);
+    const xml = exportIcls(id, customs, { "go.receiver": { effectColor: CLEAR_COLOR } });
+    const imported = importScheme({}, parseIcls(xml).scheme);
+    expect(customSchemes(imported.customs)[imported.id]?.attributes["go.receiver"]).toMatchObject({
+      effect: "underline",
+      effectColor: CLEAR_COLOR,
+    });
+  });
+
+  it("round trips a cleared effect color inherited by a customized Go token", () => {
+    const xml = exportIcls(
+      "dark",
+      {},
+      {
+        "go.plainIdentifier": { effect: "underline", effectColor: CLEAR_COLOR },
+        "go.buildTag": { foreground: "#112233" },
+      },
+    );
+    const { scheme } = parseIcls(xml);
+    expect(scheme.attributes["go.buildTag"]).toMatchObject({
+      foreground: "#112233",
+      effect: "underline",
+      effectColor: CLEAR_COLOR,
+    });
+  });
+
+  it("preserves the default Go constants' italic style in a sparse OpenIDEA round trip", () => {
+    const { scheme } = parseIcls(exportIcls("dark", {}));
+    const { id, customs } = importScheme({}, scheme);
+    for (const attr of ["constant", "exportedConstant", "packageConstant"])
+      expect(resolvedAttribute(id, `go.${attr}`, customs).italic).toBe(true);
+    expect(resolvedAttribute(id, "go.builtinConstant", customs).italic).toBe(false);
+  });
+
+  it("round trips a Go scheme when its variant palette differs from the import base", () => {
+    const { scheme } = parseIcls(exportIcls("solarized-light", {}));
+    const { id, customs } = importScheme({}, scheme);
+    const expected = resolvedAttribute("solarized-light", "go.docCommentTag");
+    expect(expected.effect).toBe("none");
+    expect(resolvedAttribute(id, "go.docCommentTag", customs)).toMatchObject({
+      foreground: expected.foreground,
+      effect: "none",
+    });
+  });
+
   it("exports inherited Go font styles on a field with its own foreground", () => {
     const xml = exportIcls(
       "dark",
@@ -864,6 +948,29 @@ describe("GoLand editor schemes", () => {
     expect(scheme.attributes["go.packageReference"]).toMatchObject({ foreground: "#bcbec4", italic: false });
   });
 
+  it("follows the registered GoLand fallback when a baseAttributes marker names another key", () => {
+    const { scheme } = parseIcls(`<scheme parent_scheme="Islands Dark"><attributes>
+      <option name="GO_PACKAGE" baseAttributes="DEFAULT_FUNCTION_DECLARATION"/>
+    </attributes></scheme>`);
+    expect(scheme.attributes["go.packageReference"]?.foreground).toBe("#bcbec4");
+  });
+
+  it("uses explicit shared GoLand fallback colors with an unrecognized parent", () => {
+    const { scheme, skipped } = parseIcls(
+      `<scheme parent_scheme="Custom GoLand scheme"><attributes>
+        <option name="DEFAULT_DOT"><value><option name="FOREGROUND" value="112233"/></value></option>
+        <option name="DEFAULT_FUNCTION_DECLARATION"><value><option name="FOREGROUND" value="334455"/></value></option>
+        <option name="DEFAULT_IDENTIFIER"><value><option name="FOREGROUND" value="556677"/></value></option>
+        <option name="GO_PACKAGE" baseAttributes="DEFAULT_FUNCTION_DECLARATION"/>
+      </attributes></scheme>`,
+      "Go copy",
+      "Go",
+    );
+    expect(skipped).toBe(0);
+    expect(scheme.attributes["go.dot"]?.foreground).toBe("#112233");
+    expect(scheme.attributes["go.packageReference"]?.foreground).toBe("#556677");
+  });
+
   it("clears inherited Go backgrounds when the file specifies only foreground", () => {
     const { scheme } = parseIcls(`<scheme parent_scheme="Islands Dark"><attributes>
       <option name="GO_TAG_COLON"><value><option name="FOREGROUND" value="112233"/></value></option>
@@ -908,6 +1015,7 @@ describe("GoLand editor schemes", () => {
         <option name="GO_LOCAL_FUNCTION"><value><option name="FOREGROUND" value="5588cc"/></value></option>
         <option name="GO_TYPE_REFERENCE" baseAttributes="DEFAULT_CLASS_NAME"/>
         <option name="DEFAULT_CLASS_NAME"><value><option name="FOREGROUND" value="559999"/></value></option>
+        <option name="DEFAULT_CLASS_REFERENCE"><value><option name="FOREGROUND" value="225566"/></value></option>
         <option name="GO_METHOD_RECEIVER"><value>
           <option name="FOREGROUND" value="44bb99"/>
           <option name="EFFECT_COLOR" value="113355"/><option name="EFFECT_TYPE" value="1"/>
@@ -920,7 +1028,7 @@ describe("GoLand editor schemes", () => {
       "go.packageReference": { foreground: "#22aa44" },
       "go.exportedFunctionCall": { foreground: "#aabbcc", bold: true, italic: false },
       "go.functionDeclaration": { foreground: "#5588cc" },
-      "go.className": { foreground: "#559999" },
+      "go.className": { foreground: "#225566" },
       "go.receiver": { foreground: "#44bb99", effectColor: "#113355", effect: "underline" },
       "go.field": { foreground: "#dddddd" },
     });

@@ -116,12 +116,12 @@ export function goSyntaxRanges(tree: Tree, doc: Text): SemanticRange[] {
     enter(node) {
       const { name, from, to } = node;
       const punctuationToken = punctuation.get(name);
-      if (punctuationToken) {
+      if (name === "." && node.node.parent?.name === "ImportSpec") {
+        add(from, to, "namespace");
+      } else if (punctuationToken) {
         add(from, to, punctuationToken);
       } else if (operators.has(name)) {
         add(from, to, "go-operator");
-      } else if (name === "make" || name === "new") {
-        add(from, to, "go-builtin-function-call");
       } else if (name === "LineComment" || name === "BlockComment") {
         addBadCharacters(from);
         codeFrom = to;

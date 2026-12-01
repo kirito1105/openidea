@@ -32,6 +32,7 @@ import { fontWeightVars, type CustomColorSchemes, type TextAttributesOverride } 
 import {
   ATTRIBUTES,
   EFFECT_CSS,
+  goOverrideDeclarations,
   overrideDeclarations,
   effectiveScheme,
   resolvedSchemeTokens,
@@ -53,6 +54,7 @@ import { useContributions } from "@/workbench/contributions";
 import { parseIcls, SchemeParseError, importScheme, deleteScheme, exportIcls } from "@/platform/icls";
 import { tx, txPart, useTx } from "@/platform/i18n";
 import { selectPage } from "../../model/staging";
+import { GO_PREVIEW } from "./goSchemePreview";
 
 type Overrides = Record<string, Record<string, TextAttributesOverride>>;
 
@@ -155,10 +157,12 @@ function previewVars(
       vars[k] = v;
   vars["--bg-editor"] = tokens.get("--bg-editor") ?? tokens.get("--bg-island") ?? "";
   for (const [key, value] of overrideDeclarations(o)) vars[key] = value;
-  if (language === "Go")
+  if (language === "Go") {
     for (const [key, value] of goDefaultDeclarations((variable, fallback) => vars[variable] ?? fallback))
       vars[key] = value;
-  if (language) {
+    for (const [key, value] of goOverrideDeclarations(new Map(Object.entries(vars)), customs[id]?.attributes, o))
+      vars[key] = value;
+  } else if (language) {
     for (const [key, value] of overrideDeclarations(customs[id]?.attributes, language)) vars[key] = value;
     for (const [key, value] of overrideDeclarations(o, language)) vars[key] = value;
   }
@@ -856,82 +860,7 @@ const SAMPLES: Record<string, CodeSample> = {
       ],
     ],
   },
-  Go: {
-    code: [
-      [
-        ["package ", "go.keyword"],
-        ["palette", "go.packageReference"],
-      ],
-      [
-        ["import ", "go.keyword"],
-        ['"fmt"', "go.string"],
-      ],
-      [["// Retry a greeting", "go.lineComment"]],
-      [
-        ["const ", "go.keyword"],
-        ["MaxRetries", "go.exportedConstant"],
-        [" = ", "go.operator"],
-        ["3", "go.number"],
-      ],
-      [
-        ["var ", "go.keyword"],
-        ["DefaultName", "go.exportedVariable"],
-        [" = ", "go.operator"],
-        ['"Go"', "go.string"],
-      ],
-      [
-        ["type ", "go.keyword"],
-        ["Greeter", "go.exportedStruct"],
-        [" struct ", "go.keyword"],
-        ["{", "go.braces"],
-      ],
-      [
-        ["    Name", "go.exportedField"],
-        [" string", "go.predefinedType"],
-        [" `"],
-        ["json", "go.tagKey"],
-        [":", "go.tagColon"],
-        ['"name"', "go.tagValue"],
-        ["`"],
-      ],
-      [["}", "go.braces"]],
-      [
-        ["func ", "go.keyword"],
-        ["(", "go.parentheses"],
-        ["g", "go.receiver"],
-        [" Greeter", "go.exportedStructReference"],
-        [") ", "go.parentheses"],
-        ["Greet", "go.exportedFunctionDeclaration"],
-        ["(", "go.parentheses"],
-        ["count", "go.parameter"],
-        [" int", "go.predefinedType"],
-        [") ", "go.parentheses"],
-        ["string", "go.predefinedType"],
-        [" {", "go.braces"],
-      ],
-      [
-        ["    message", "go.identifier"],
-        [" := ", "go.operator"],
-        ["fmt", "go.packageReference"],
-        [".", "go.dot"],
-        ["Sprintf", "go.exportedFunctionCall"],
-        ["(", "go.parentheses"],
-        ['"Hello, %s', "go.string"],
-        ["\\n", "go.escape"],
-        ['"', "go.string"],
-        [", ", "go.comma"],
-        ["g", "go.receiver"],
-        [".", "go.dot"],
-        ["Name", "go.exportedField"],
-        [")", "go.parentheses"],
-      ],
-      [
-        ["    return ", "go.keyword"],
-        ["message", "go.identifier"],
-      ],
-      [["}", "go.braces"]],
-    ],
-  },
+  Go: { code: GO_PREVIEW },
   "JavaScript and TypeScript": {
     code: [
       [["// TypeScript", "javascript.lineComment"]],
@@ -1452,24 +1381,14 @@ function ColorRow({
   /** Undefined disables the row for attributes that cannot carry this channel. */
   onChange: ((c: string | undefined) => void) | undefined;
 }) {
-  const cleared = value === CLEAR_COLOR;
-  const shown = cleared ? undefined : (value ?? inherited);
+  const inheritedColor = inherited === CLEAR_COLOR ? undefined : inherited;
+  const shown = value === CLEAR_COLOR ? undefined : (value ?? inheritedColor);
   return (
     <div className={styles.attrRow}>
       <Checkbox
         checked={shown !== undefined}
         disabled={!onChange}
-        onChange={(on) =>
-          onChange?.(
-            on
-              ? cleared
-                ? (inherited ?? "#808080")
-                : (shown ?? "#808080")
-              : inherited !== undefined
-                ? CLEAR_COLOR
-                : undefined,
-          )
-        }
+        onChange={(on) => onChange?.(on ? (shown ?? inheritedColor ?? "#808080") : inheritedColor && CLEAR_COLOR)}
         label={label}
       />
       {shown !== undefined && <ColorInput value={shown} onChange={onChange ?? (() => undefined)} label={label} />}

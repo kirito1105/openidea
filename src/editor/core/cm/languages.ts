@@ -533,7 +533,7 @@ const GO_TAGS: Parameters<typeof styleTags>[0] = {
   "MethodDecl/FieldName MethodElem/FieldName": t.function(t.definition(t.variableName)),
   "CallExpr/SelectorExpr/FieldName": t.function(t.propertyName),
   "ConstSpec/DefName": t.constant(t.variableName),
-  "make new": t.standard(t.function(t.variableName)),
+  "make new": t.function(t.variableName),
 };
 
 /** Highlighting the stock grammars lack or colour unlike IntelliJ. */

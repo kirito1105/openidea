@@ -688,6 +688,51 @@ describe("color schemes", () => {
 
 describe("GoLand Go palette", () => {
   beforeAll(() => _setSchemeSource(readFileSync("src/styles/tokens.css", "utf8")));
+
+  it("overrides only the color of an imported Go effect", () => {
+    const customs = {
+      "custom-go": {
+        name: "Go",
+        parent: "dark" as const,
+        attributes: { "go.receiver": { effect: "underline" as const, effectColor: "#123456" } },
+      },
+    };
+    const overrides = { "go.receiver": { effectColor: "#abcdef" } };
+    expect(schemeCss("custom-go", { "custom-go": overrides }, null, customs)).toContain(
+      "--syn-go-receiver-effect: underline #abcdef",
+    );
+    expect(resolvedAttribute("custom-go", "go.receiver", customs, false, overrides)).toMatchObject({
+      effect: "underline",
+      effectColor: "#abcdef",
+    });
+  });
+
+  it("keeps the imported Go effect color when its style changes", () => {
+    const customs = {
+      "custom-go": {
+        name: "Go",
+        parent: "dark" as const,
+        attributes: { "go.receiver": { effect: "underline" as const, effectColor: "#123456" } },
+      },
+    };
+    const overrides = { "go.receiver": { effect: "wave" as const } };
+    expect(schemeCss("custom-go", { "custom-go": overrides }, null, customs)).toContain(
+      "--syn-go-receiver-effect: underline wavy #123456",
+    );
+  });
+
+  it("can clear a Go effect color inherited from another Go token", () => {
+    const overrides = {
+      "go.plainIdentifier": { effect: "underline" as const, effectColor: "#123456" },
+      "go.buildTag": { effectColor: CLEAR_COLOR },
+    };
+    expect(schemeCss("dark", { dark: overrides }, null)).toContain("--syn-go-build-tag-effect: underline transparent");
+    expect(resolvedAttribute("dark", "go.buildTag", {}, false, overrides)).toMatchObject({
+      effect: "underline",
+      effectColor: CLEAR_COLOR,
+    });
+  });
+
   it("preserves the shared comment font style for Go block comments", () => {
     expect(resolvedAttribute("light", "go.blockComment").italic).toBe(true);
   });

@@ -12,6 +12,7 @@ import { isBuiltinTheme, themeKind } from "./themes";
 import type { CustomColorScheme, CustomColorSchemes, TextAttributesOverride } from "./editorSettings";
 import { iclsColor } from "./iclsColor";
 import { GO_COLOR_ITEMS } from "./goColorScheme";
+import { ADDITIONAL_GO_ICLS_PARENTS, iclsAttributeGroup } from "./iclsGoParents";
 import { DARCULA_ATTRIBUTES } from "./iclsDarcula";
 
 // Many language keys share the editor's language-default tokens.
@@ -162,10 +163,6 @@ const GO_ICLS_FALLBACKS = new Map<string, string>(
 );
 const GO_ICLS_BASE_KEYS = new Set(GO_ICLS_FALLBACKS.values());
 
-function iclsAttributeGroup(style: TextAttributesOverride, ...keys: string[]): Record<string, TextAttributesOverride> {
-  return Object.fromEntries(keys.map((key) => [key, style]));
-}
-
 // The explicit entries in GoLand's bundled schemes for the Go keys and their fallbacks.
 // An empty entry stops inheritance. DEFAULT_FUNCTION_CALL in Dark is an inheritance marker.
 const GO_ICLS_DARK: Record<string, TextAttributesOverride> = {
@@ -307,6 +304,7 @@ const GO_ICLS_LIGHT: Record<string, TextAttributesOverride> = {
 };
 
 const GO_ICLS_PARENTS: Record<string, Record<string, TextAttributesOverride>> = {
+  ...ADDITIONAL_GO_ICLS_PARENTS,
   darcula: GO_ICLS_DARCULA,
   dark: GO_ICLS_MODERN_DARK,
   "islands dark": { ...GO_ICLS_MODERN_DARK, TEXT: { foreground: "#bcbec4", background: "#191a1c" } },
@@ -599,11 +597,13 @@ function readAttributeValue(value: Element, attr: (typeof ATTRIBUTES)[number], k
   let skipped = 0;
   // An explicit TextAttributes value defaults to Font.PLAIN.
   if (attr.token) Object.assign(style, { bold: false, italic: false });
-  if (key.startsWith("PY.") || (openIdeaExport && attr.language === "Go")) style.effect = "none";
+  const openIdeaGo = openIdeaExport && attr.language === "Go";
+  if (key.startsWith("PY.") || openIdeaGo) style.effect = "none";
   const options = children(value, "option");
-  const drawn = options.some(
-    (option) => option.getAttribute("name") === "EFFECT_COLOR" && color(option.getAttribute("value")),
-  );
+  const drawn = options.some((option) => {
+    const raw = option.getAttribute("value");
+    return option.getAttribute("name") === "EFFECT_COLOR" && (color(raw) || (openIdeaGo && raw === null));
+  });
   for (const option of options) {
     const name = option.getAttribute("name");
     const raw = option.getAttribute("value");
@@ -626,8 +626,8 @@ function readAttributeValue(value: Element, attr: (typeof ATTRIBUTES)[number], k
           : field === "errorStripeColor"
             ? !!attr.stripe
             : !!attr.effect || !!attr.token;
-    if (openIdeaExport && attr.language === "Go" && name === "BACKGROUND" && raw === null) {
-      style.background = CLEAR_COLOR;
+    if (openIdeaGo && supported && field && field !== "errorStripeColor" && raw === null) {
+      style[field] = CLEAR_COLOR;
       applied++;
     } else if (field && c && supported) {
       style[field] = c;
@@ -717,14 +717,17 @@ export function parseIcls(
     while (current && !seen.has(current)) {
       seen.add(current);
       const entry = entries.get(current);
+      const fallback = GO_ICLS_FALLBACKS.get(current);
       if (entry) {
         const value = children(entry, "value")[0];
         if (value) return readAttributeValue(value, goAttribute, current).style;
-        current = entry.getAttribute("baseAttributes") ?? GO_ICLS_FALLBACKS.get(current);
+        // GoLand marks an inherited Go key with baseAttributes and uses the key's registered fallback.
+        current = Object.hasOwn(GO_ATTRIBUTE_NAMES, current)
+          ? fallback
+          : (entry.getAttribute("baseAttributes") ?? fallback);
       } else if (goParent && Object.hasOwn(goParent, current)) return goParent[current];
       else {
-        const fallback = GO_ICLS_FALLBACKS.get(current);
-        if (!fallback && GO_ICLS_BASE_KEYS.has(current)) return {};
+        if (goParent && !fallback && GO_ICLS_BASE_KEYS.has(current)) return {};
         current = fallback;
       }
     }
@@ -769,11 +772,16 @@ export function parseIcls(
     if (section.tagName === "attributes")
       for (const entry of attributeEntries(section)) {
         const name = entry.getAttribute("name") ?? "";
-        const value = inheritedValue(entry);
+        const nativeGoKey = goScheme && Object.hasOwn(GO_ATTRIBUTE_NAMES, name);
+        const value = nativeGoKey ? children(entry, "value")[0] : inheritedValue(entry);
         const ids = targets(name).filter((id) => winners.get(id) === entry);
         if (!value || !ids.length) {
-          if (goParent && Object.hasOwn(GO_ATTRIBUTE_NAMES, name) && resolveGoAttribute(name)) applied++;
-          else skipped++;
+          if (nativeGoKey && resolveGoAttribute(name)) applied++;
+          else if (goScheme && GO_ICLS_BASE_KEYS.has(name) && value) {
+            const read = readAttributeValue(value, goAttribute, name);
+            applied += read.applied;
+            skipped += read.skipped;
+          } else skipped++;
           continue;
         }
         for (const id of ids) {
@@ -795,7 +803,9 @@ export function parseIcls(
   // colour there, not its own DEFAULT_METADATA.
   if (Object.hasOwn(PARENT_ANNOTATIONS, parentName) && !entries.has("ANNOTATION_NAME_ATTRIBUTES"))
     attributes.metadata = { bold: false, italic: false, foreground: PARENT_ANNOTATIONS[parentName]! };
-  const parentText = goParent?.TEXT;
+  // Default supplies no text attributes directly but its editor uses black on white.
+  const parentText =
+    goParent && goParentName === "default" ? { foreground: "#000000", background: "#ffffff" } : goParent?.TEXT;
   if (parentText?.foreground && !entries.has("TEXT") && !entries.has("DEFAULT_TEXT"))
     attributes.text ??= { ...parentText };
   const bg = attributes.text?.background;
@@ -812,17 +822,21 @@ export function parseIcls(
         : dark
           ? "dark"
           : "light";
-  if (goParent) {
-    const foreground = attributes.text?.foreground ?? parentText?.foreground ?? "#000000";
+  if (goScheme) {
     for (const [key, id] of GO_COLOR_ITEMS) {
       const fallback = GO_ICLS_FALLBACKS.get(key);
       // Unmodified Go keys that inherit another Go key can keep that link in the editor.
-      if (!entries.has(key) && !Object.hasOwn(goParent, key) && fallback && Object.hasOwn(GO_ATTRIBUTE_NAMES, fallback))
+      if (
+        !entries.has(key) &&
+        !(goParent && Object.hasOwn(goParent, key)) &&
+        fallback &&
+        Object.hasOwn(GO_ATTRIBUTE_NAMES, fallback)
+      )
         continue;
       const style = resolveGoAttribute(key);
       if (style) {
         attributes[`go.${id}`] = {
-          foreground,
+          foreground: CLEAR_COLOR,
           background: CLEAR_COLOR,
           bold: false,
           italic: false,
@@ -831,7 +845,8 @@ export function parseIcls(
         };
       }
     }
-  } else if (goScheme) {
+  }
+  if (goScheme && !goParent) {
     // A GoLand field inherits a variable color, and type declarations inherit Class name.
     const defaults: Record<string, string> = {
       "go.field": "identifier",
@@ -922,31 +937,38 @@ export function exportIcls(
     if (isHexColor(c)) colors.push(`    <option name="${key}" value="${exportColor(c)}" />`);
   }
   const text = values(ATTRIBUTES.find((a) => a.id === "text")!);
+  // A palette variant is imported on either the standard light or standard dark base.
+  const variant = isBuiltinTheme(id) && id !== "dark" && id !== "light";
   for (const attr of ATTRIBUTES) {
     // Language and inheriting attributes left unset follow another key, as they do in IntelliJ.
-    if ((attr.language || attr.inherit) && !custom?.attributes[attr.id] && !overrides[attr.id]) continue;
+    const go = attr.language === "Go";
+    const exportGoDefaults = go && (variant || attr.defaultItalic);
+    if ((attr.language || attr.inherit) && !custom?.attributes[attr.id] && !overrides[attr.id] && !exportGoDefaults)
+      continue;
     const key = Object.keys(ATTRIBUTE_NAMES).find((key) => ATTRIBUTE_NAMES[key] === attr.id);
     if (!key) continue;
-    const v =
-      attr.language === "Go"
-        ? {
-            ...resolvedAttribute(id, attr.id, customs, false, overrides),
-            ...custom?.attributes[attr.id],
-            ...overrides[attr.id],
-          }
-        : values(attr);
-    // A cleared effect colour hides the effect. One left unset takes the text's here, and IntelliJ would draw none.
-    const effect = v.effect && v.effectColor !== CLEAR_COLOR ? EFFECT_CODES[v.effect] : undefined;
-    if (effect && !isHexColor(v.effectColor)) v.effectColor = v.foreground ?? text.foreground;
+    const v = go
+      ? {
+          ...resolvedAttribute(id, attr.id, customs, false, overrides),
+          ...custom?.attributes[attr.id],
+          ...overrides[attr.id],
+        }
+      : values(attr);
+    // Go keeps a cleared color with its effect type. An unset color takes the foreground.
+    const effect = v.effect && (go || v.effectColor !== CLEAR_COLOR) ? EFFECT_CODES[v.effect] : undefined;
+    if (effect && v.effectColor !== CLEAR_COLOR && !isHexColor(v.effectColor)) {
+      v.effectColor = isHexColor(v.foreground) ? v.foreground : text.foreground;
+    }
     const opts: string[] = [];
     for (const [key, field] of [
       ["FOREGROUND", "foreground"],
       ["BACKGROUND", "background"],
       ["EFFECT_COLOR", "effectColor"],
       ["ERROR_STRIPE_COLOR", "errorStripeColor"],
-    ] as const)
+    ] as const) {
       if (isHexColor(v[field])) opts.push(`<option name="${key}" value="${exportColor(v[field]!)}" />`);
-    if (attr.language === "Go" && v.background === CLEAR_COLOR) opts.push('<option name="BACKGROUND" />');
+      else if (go && field !== "errorStripeColor" && v[field] === CLEAR_COLOR) opts.push(`<option name="${key}" />`);
+    }
     if (attr.token) opts.push(`<option name="FONT_TYPE" value="${(v.bold ? 1 : 0) + (v.italic ? 2 : 0)}" />`);
     if (effect) opts.push(`<option name="EFFECT_TYPE" value="${effect}" />`);
     // An empty value keeps the parent scheme's attribute from showing through.
