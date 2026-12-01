@@ -631,7 +631,7 @@ export const lspTheme = EditorView.theme({
   // IDEA colours declarations, calls stay (nearly) plain text.
   ".cm-sem-function": semanticStyle("function-call", "function"),
   // Keep role selectors at one class so static/deprecated modifiers can override their styles.
-  ".cm-sem-function:where(.cm-sem-declaration)": semanticStyle("function", "function"),
+  ".cm-sem-function:where(.cm-sem-declaration, .cm-sem-go-function-value)": semanticStyle("function", "function"),
   // Kotlin's top-level function calls; a library's own stay Predefined functions (the rule below).
   ".cm-sem-kotlin-extension-call": inheritedStyle("kotlin-extension-call", "function-call"),
   ".cm-sem-kotlin-package-call": inheritedStyle("kotlin-package-call", "function-call"),

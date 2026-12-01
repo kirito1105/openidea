@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Text } from "@codemirror/state";
+import { findLanguageDescription, loadSupport } from "@/editor/core/cm/languages";
 import { semanticRanges } from "../index";
 
 const doc = Text.of(["name"]);
@@ -54,6 +55,46 @@ describe("Go semantic tokens", () => {
           ?.className,
       ).toBe(expected);
     }
+  });
+
+  it.each([
+    ["register(m.GetFarmData)", "GetFarmData", "method", true],
+    ["m.GetFarmData()", "GetFarmData", "method", false],
+    ["register(makeCallback[int])", "makeCallback", "function", true],
+    ["makeCallback[int]()", "makeCallback", "function", false],
+    ["(m.GetFarmData)()", "GetFarmData", "method", false],
+    ["register(T.GetFarmData)", "GetFarmData", "method", true],
+    ["m.GetFarmData().Validate()", "GetFarmData", "method", false],
+    ["m.GetFarmData.Next()", "GetFarmData", "method", true],
+    ["m.GetFarmData()", "GetFarmData", "property", false],
+    ["m.GetFarmData", "GetFarmData", "property", false],
+  ])("colors %s at %s according to its Go role", async (expr, name, type, asValue) => {
+    const support = await loadSupport(findLanguageDescription("Go", "test.go")!);
+    const line = `func run() { ${expr} }`;
+    const tokens = {
+      tokenTypes: [type],
+      tokenModifiers: [],
+      data: [0, line.indexOf(name), name.length, 0, 0],
+    };
+    const tree = support!.language.parser.parse(line);
+    const ranges = semanticRanges(Text.of([line]), tokens, false, "go", tree);
+    const classes = ranges[0]?.className.split(" ");
+    expect(classes).toContain(type === "property" ? "cm-sem-property" : "cm-sem-function");
+    expect(classes?.includes("cm-sem-go-function-value")).toBe(asValue);
+  });
+
+  it("lets quoted import paths use the Go string color", async () => {
+    const support = await loadSupport(findLanguageDescription("Go", "test.go")!);
+    const lines = ['import "example.test/farm"', 'import farm "example.test/farm"'];
+    const tokens = {
+      tokenTypes: ["namespace"],
+      tokenModifiers: [],
+      data: [0, lines[0]!.indexOf("farm"), 4, 0, 0, 1, lines[1]!.indexOf("farm"), 4, 0, 0],
+    };
+    const tree = support!.language.parser.parse(lines.join("\n"));
+    const ranges = semanticRanges(Text.of(lines), tokens, false, "go", tree);
+    expect(ranges).toHaveLength(1);
+    expect(ranges[0]?.from).toBe(lines[0]!.length + 1 + lines[1]!.indexOf("farm"));
   });
 
   it("leaves branch labels and missing server tokens to syntax highlighting", () => {
