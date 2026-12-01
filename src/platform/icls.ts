@@ -80,19 +80,239 @@ const ATTRIBUTE_NAMES: Record<string, string> = {
 const GO_ATTRIBUTE_NAMES = Object.fromEntries(GO_COLOR_ITEMS.map(([key, id]) => [key, `go.${id}`]));
 Object.assign(ATTRIBUTE_NAMES, GO_ATTRIBUTE_NAMES);
 
-// GoLand's GoDarcula.xml contributes these colors to Darcula and Islands Dark.
-const GO_DARK_COLORS: Record<string, string> = {
-  "go.packageReference": "#afbf7e",
-  "go.functionCall": "#b09d79",
-  "go.exportedFunctionCall": "#b09d79",
-  "go.className": "#6fafbd",
-  "go.receiver": "#4eade5",
-  "go.shadowing": "#7dbda2",
-  "go.predefined": "#cc7832",
-  "go.builtinConstant": "#cc7832",
-  "go.predefinedFunction": "#cc7832",
-  "go.predefinedType": "#cc7832",
-  "go.literalKeyword": "#cc7832",
+// GoLand's GoSyntaxHighlightingColors and its platform fallback keys.
+const GO_ICLS_FALLBACKS = new Map<string, string>(
+  Object.entries({
+    DEFAULT_LINE_COMMENT: ["GO_LINE_COMMENT", "GO_COMMENT_REFERENCE"],
+    DEFAULT_BLOCK_COMMENT: ["GO_BLOCK_COMMENT"],
+    DEFAULT_DOC_COMMENT_TAG: ["GO_COMMENT_KEYWORD"],
+    DEFAULT_KEYWORD: ["GO_KEYWORD"],
+    DEFAULT_STRING: ["GO_STRING"],
+    DEFAULT_VALID_STRING_ESCAPE: ["GO_VALID_STRING_ESCAPE"],
+    DEFAULT_INVALID_STRING_ESCAPE: ["GO_INVALID_STRING_ESCAPE"],
+    DEFAULT_NUMBER: ["GO_NUMBER"],
+    DEFAULT_BRACKETS: ["GO_BRACKET"],
+    DEFAULT_BRACES: ["GO_BRACES"],
+    DEFAULT_PARENTHS: ["GO_PARENTHESES"],
+    DEFAULT_OPERATION_SIGN: ["GO_OPERATOR"],
+    DEFAULT_IDENTIFIER: [
+      "GO_IDENTIFIER",
+      "DEFAULT_CLASS_NAME",
+      "DEFAULT_CLASS_REFERENCE",
+      "DEFAULT_GLOBAL_VARIABLE",
+      "DEFAULT_CONSTANT",
+      "DEFAULT_FUNCTION_DECLARATION",
+      "DEFAULT_INTERFACE_NAME",
+      "DEFAULT_LOCAL_VARIABLE",
+      "DEFAULT_LABEL",
+      "GO_PACKAGE",
+      "DEFAULT_FUNCTION_CALL",
+    ],
+    TEXT: ["DEFAULT_IDENTIFIER", "GO_COLON"],
+    DEFAULT_DOT: ["GO_DOT"],
+    DEFAULT_SEMICOLON: ["GO_SEMICOLON"],
+    DEFAULT_COMMA: ["GO_COMMA"],
+    BAD_CHARACTER: ["GO_BAD_TOKEN"],
+    DEFAULT_CLASS_NAME: ["GO_TYPE_SPECIFICATION", "GO_PACKAGE_EXPORTED_STRUCT", "GO_PACKAGE_LOCAL_STRUCT"],
+    DEFAULT_CLASS_REFERENCE: ["GO_TYPE_REFERENCE", "GO_BUILTIN_TYPE_REFERENCE"],
+    GO_TYPE_REFERENCE: [
+      "GO_EXPORTED_STRUCT_REFERENCE",
+      "GO_EXPORTED_INTERFACE_REFERENCE",
+      "GO_LOCAL_STRUCT_REFERENCE",
+      "GO_LOCAL_INTERFACE_REFERENCE",
+    ],
+    DEFAULT_GLOBAL_VARIABLE: ["GO_BUILTIN_VARIABLE", "GO_PACKAGE_EXPORTED_VARIABLE", "GO_STRUCT_EXPORTED_MEMBER"],
+    DEFAULT_CONSTANT: [
+      "GO_BUILTIN_CONSTANT",
+      "GO_PACKAGE_EXPORTED_CONSTANT",
+      "GO_PACKAGE_LOCAL_CONSTANT",
+      "GO_LOCAL_CONSTANT",
+    ],
+    DEFAULT_FUNCTION_DECLARATION: ["GO_BUILTIN_FUNCTION", "GO_EXPORTED_FUNCTION", "GO_LOCAL_FUNCTION"],
+    DEFAULT_INTERFACE_NAME: ["GO_PACKAGE_EXPORTED_INTERFACE", "GO_PACKAGE_LOCAL_INTERFACE"],
+    DEFAULT_LOCAL_VARIABLE: [
+      "GO_PACKAGE_LOCAL_VARIABLE",
+      "GO_STRUCT_LOCAL_MEMBER",
+      "GO_METHOD_RECEIVER",
+      "GO_FUNCTION_PARAMETER",
+      "GO_LOCAL_VARIABLE",
+      "GO_SCOPE_VARIABLE",
+      "GO_SHADOWING_VARIABLE",
+      "DEFAULT_REASSIGNED_LOCAL_VARIABLE",
+    ],
+    DEFAULT_REASSIGNED_LOCAL_VARIABLE: ["GO_REASSIGNMENT_IN_SHORT_VAR_DECLARATION"],
+    DEFAULT_LABEL: ["GO_LABEL"],
+    DEFAULT_FUNCTION_CALL: [
+      "GO_BUILTIN_FUNCTION_CALL",
+      "GO_EXPORTED_FUNCTION_CALL",
+      "GO_LOCAL_FUNCTION_CALL",
+      "GO_PACKAGE_EXPORTED_VARIABLE_CALL",
+      "GO_PACKAGE_LOCAL_VARIABLE_CALL",
+      "GO_LOCAL_VARIABLE_CALL",
+      "GO_STRUCT_EXPORTED_MEMBER_CALL",
+      "GO_STRUCT_LOCAL_MEMBER_CALL",
+    ],
+    GO_IDENTIFIER: ["GO_TAG_KEY", "GO_BUILD_TAG"],
+    GO_COLON: ["GO_TAG_COLON"],
+    GO_STRING: ["GO_TAG_VALUE"],
+    NOT_USED_ELEMENT_ATTRIBUTES: ["GO_TAG_TEXT"],
+    GO_PARENTHESES: ["GO_BUILD_PAREN"],
+    GO_OPERATOR: ["GO_BUILD_OPERATOR"],
+  }).flatMap(([fallback, keys]) => keys.map((key) => [key, fallback] as const)),
+);
+const GO_ICLS_BASE_KEYS = new Set(GO_ICLS_FALLBACKS.values());
+
+function iclsAttributeGroup(style: TextAttributesOverride, ...keys: string[]): Record<string, TextAttributesOverride> {
+  return Object.fromEntries(keys.map((key) => [key, style]));
+}
+
+// The explicit entries in GoLand's bundled schemes for the Go keys and their fallbacks.
+// An empty entry stops inheritance. DEFAULT_FUNCTION_CALL in Dark is an inheritance marker.
+const GO_ICLS_DARK: Record<string, TextAttributesOverride> = {
+  ...iclsAttributeGroup(
+    { foreground: "#cc7832" },
+    "GO_BUILTIN_CONSTANT",
+    "GO_BUILTIN_FUNCTION_CALL",
+    "GO_BUILTIN_TYPE_REFERENCE",
+    "GO_BUILTIN_VARIABLE",
+  ),
+  GO_COMMENT_REFERENCE: { foreground: "#a1a1a1" },
+  ...iclsAttributeGroup({ foreground: "#b09d79" }, "GO_EXPORTED_FUNCTION_CALL", "GO_LOCAL_FUNCTION_CALL"),
+  GO_METHOD_RECEIVER: { foreground: "#4eade5" },
+  GO_PACKAGE: { foreground: "#afbf7e" },
+  GO_SHADOWING_VARIABLE: { foreground: "#7dbda2" },
+  GO_TYPE_REFERENCE: { foreground: "#6fafbd" },
+};
+
+const GO_ICLS_DARCULA: Record<string, TextAttributesOverride> = {
+  ...GO_ICLS_DARK,
+  BAD_CHARACTER: { effectColor: "#ff0000", effect: "wave" },
+  ...iclsAttributeGroup({ foreground: "#808080" }, "DEFAULT_BLOCK_COMMENT", "DEFAULT_LINE_COMMENT"),
+  ...iclsAttributeGroup(
+    {},
+    "DEFAULT_BRACES",
+    "DEFAULT_BRACKETS",
+    "DEFAULT_DOT",
+    "DEFAULT_FUNCTION_CALL",
+    "DEFAULT_OPERATION_SIGN",
+    "DEFAULT_PARENTHS",
+  ),
+  DEFAULT_CLASS_REFERENCE: { foreground: "#769aa5" },
+  ...iclsAttributeGroup(
+    { foreground: "#cc7832" },
+    "DEFAULT_COMMA",
+    "DEFAULT_KEYWORD",
+    "DEFAULT_SEMICOLON",
+    "DEFAULT_VALID_STRING_ESCAPE",
+  ),
+  DEFAULT_CONSTANT: { foreground: "#9876aa", italic: true },
+  DEFAULT_DOC_COMMENT_TAG: {
+    foreground: "#629755",
+    effectColor: "#629755",
+    bold: true,
+    italic: true,
+    effect: "underline",
+  },
+  DEFAULT_FUNCTION_DECLARATION: { foreground: "#ffc66d" },
+  DEFAULT_IDENTIFIER: { foreground: "#a9b7c6" },
+  DEFAULT_INVALID_STRING_ESCAPE: { foreground: "#6a8759", effectColor: "#ff0000", effect: "wave" },
+  DEFAULT_NUMBER: { foreground: "#6897bb" },
+  DEFAULT_REASSIGNED_LOCAL_VARIABLE: { effectColor: "#707d95", effect: "underline" },
+  DEFAULT_STRING: { foreground: "#6a8759" },
+  NOT_USED_ELEMENT_ATTRIBUTES: { foreground: "#72737a" },
+  TEXT: { foreground: "#a9b7c6", background: "#2b2b2b" },
+};
+
+const GO_ICLS_MODERN_DARK: Record<string, TextAttributesOverride> = {
+  ...GO_ICLS_DARK,
+  BAD_CHARACTER: { foreground: "#f75464" },
+  ...iclsAttributeGroup({ foreground: "#7a7e85" }, "DEFAULT_BLOCK_COMMENT", "DEFAULT_LINE_COMMENT"),
+  ...iclsAttributeGroup(
+    { foreground: "#bcbec4" },
+    "DEFAULT_BRACES",
+    "DEFAULT_BRACKETS",
+    "DEFAULT_CLASS_REFERENCE",
+    "DEFAULT_COMMA",
+    "DEFAULT_DOT",
+    "DEFAULT_IDENTIFIER",
+    "DEFAULT_OPERATION_SIGN",
+    "DEFAULT_PARENTHS",
+    "DEFAULT_SEMICOLON",
+  ),
+  DEFAULT_CONSTANT: { foreground: "#c77dbb", italic: true },
+  DEFAULT_DOC_COMMENT_TAG: { foreground: "#67a37c" },
+  DEFAULT_FUNCTION_DECLARATION: { foreground: "#56a8f5" },
+  DEFAULT_INVALID_STRING_ESCAPE: { foreground: "#cf8e6d", effectColor: "#fa6675", effect: "wave" },
+  ...iclsAttributeGroup({ foreground: "#cf8e6d" }, "DEFAULT_KEYWORD", "DEFAULT_VALID_STRING_ESCAPE"),
+  DEFAULT_NUMBER: { foreground: "#2aacb8" },
+  DEFAULT_REASSIGNED_LOCAL_VARIABLE: { foreground: "#bcbec4", effectColor: "#84868c", effect: "underline" },
+  DEFAULT_STRING: { foreground: "#6aab73" },
+  NOT_USED_ELEMENT_ATTRIBUTES: { foreground: "#6f737a" },
+  TEXT: { foreground: "#bcbec4", background: "#1e1f22" },
+};
+
+const GO_ICLS_DEFAULT: Record<string, TextAttributesOverride> = {
+  BAD_CHARACTER: { background: "#ffcccc" },
+  ...iclsAttributeGroup({ foreground: "#808080", italic: true }, "DEFAULT_BLOCK_COMMENT", "DEFAULT_LINE_COMMENT"),
+  ...iclsAttributeGroup({}, "DEFAULT_COMMA", "DEFAULT_SEMICOLON", "TEXT"),
+  DEFAULT_CONSTANT: { foreground: "#660e7a", bold: true, italic: true },
+  ...iclsAttributeGroup(
+    { effectColor: "#808080", bold: true, effect: "underline" },
+    "DEFAULT_DOC_COMMENT_TAG",
+    "DEFAULT_LABEL",
+  ),
+  DEFAULT_IDENTIFIER: { foreground: "#000000" },
+  DEFAULT_INVALID_STRING_ESCAPE: { foreground: "#008000", background: "#ffcccc" },
+  ...iclsAttributeGroup({ foreground: "#000080", bold: true }, "DEFAULT_KEYWORD", "DEFAULT_VALID_STRING_ESCAPE"),
+  DEFAULT_NUMBER: { foreground: "#0000ff" },
+  DEFAULT_REASSIGNED_LOCAL_VARIABLE: { effectColor: "#909090", effect: "underline" },
+  DEFAULT_STRING: { foreground: "#008000", bold: true },
+  NOT_USED_ELEMENT_ATTRIBUTES: { foreground: "#808080" },
+};
+
+const GO_ICLS_LIGHT: Record<string, TextAttributesOverride> = {
+  ...GO_ICLS_DEFAULT,
+  ...iclsAttributeGroup({ foreground: "#8c8c8c", italic: true }, "DEFAULT_BLOCK_COMMENT", "DEFAULT_LINE_COMMENT"),
+  DEFAULT_CONSTANT: { foreground: "#871094", italic: true },
+  DEFAULT_DOC_COMMENT_TAG: { effectColor: "#999999", effect: "underline" },
+  DEFAULT_FUNCTION_CALL: {},
+  DEFAULT_FUNCTION_DECLARATION: { foreground: "#00627a" },
+  DEFAULT_INVALID_STRING_ESCAPE: { foreground: "#067d17", background: "#ffcccc" },
+  ...iclsAttributeGroup(
+    { foreground: "#0033b3" },
+    "DEFAULT_KEYWORD",
+    "GO_BUILTIN_CONSTANT",
+    "GO_BUILTIN_FUNCTION_CALL",
+    "GO_BUILTIN_TYPE_REFERENCE",
+    "GO_BUILTIN_VARIABLE",
+  ),
+  DEFAULT_LABEL: { effectColor: "#808080", effect: "underline" },
+  DEFAULT_NUMBER: { foreground: "#1750eb" },
+  DEFAULT_STRING: { foreground: "#067d17" },
+  DEFAULT_VALID_STRING_ESCAPE: { foreground: "#0037a6" },
+  GO_COMMENT_REFERENCE: { foreground: "#525252" },
+  ...iclsAttributeGroup({ foreground: "#286d73" }, "GO_EXPORTED_FUNCTION", "GO_LOCAL_FUNCTION"),
+  ...iclsAttributeGroup({ foreground: "#36666b" }, "GO_EXPORTED_FUNCTION_CALL", "GO_LOCAL_FUNCTION_CALL"),
+  ...iclsAttributeGroup(
+    { foreground: "#871094" },
+    "GO_LOCAL_CONSTANT",
+    "GO_PACKAGE_EXPORTED_CONSTANT",
+    "GO_PACKAGE_LOCAL_CONSTANT",
+  ),
+  GO_METHOD_RECEIVER: { foreground: "#008a91" },
+  GO_PACKAGE: { foreground: "#805900" },
+  GO_SHADOWING_VARIABLE: { foreground: "#708c00" },
+  GO_TYPE_REFERENCE: { foreground: "#336ecc" },
+  TEXT: { foreground: "#080808", background: "#ffffff" },
+};
+
+const GO_ICLS_PARENTS: Record<string, Record<string, TextAttributesOverride>> = {
+  darcula: GO_ICLS_DARCULA,
+  dark: GO_ICLS_MODERN_DARK,
+  "islands dark": { ...GO_ICLS_MODERN_DARK, TEXT: { foreground: "#bcbec4", background: "#191a1c" } },
+  default: GO_ICLS_DEFAULT,
+  light: GO_ICLS_LIGHT,
+  "islands light": GO_ICLS_LIGHT,
 };
 
 const LANGUAGE_KEYS: Record<string, string> = {
@@ -343,7 +563,6 @@ const precedence = (name: string) => {
 // JS./TS.INTERFACE or INTERFACE_NAME_ATTRIBUTES outranks it.
 const ALSO_TARGETS: Record<string, readonly string[]> = {
   DEFAULT_INTERFACE_NAME: ["javascript.interface", "java.interface"],
-  GO_BUILTIN_CONSTANT: ["go.literalKeyword"],
 };
 const targets = (name: string): string[] =>
   Object.hasOwn(ATTRIBUTE_NAMES, name)
@@ -367,11 +586,63 @@ const EFFECT_CODES: Partial<Record<NonNullable<TextAttributesOverride["effect"]>
   strikeout: "3",
 };
 const children = (el: Element, tag: string) => Array.from(el.children).filter((e) => e.tagName === tag);
+const OPENIDEA_ICLS_ID = "OpenIDEA";
 // Schemes here have no alpha: an RRGGBBAA value is left out, as before.
 const color = (v: string | null): string | undefined => {
   const c = iclsColor(v);
   return c?.length === 7 ? c : undefined;
 };
+
+function readAttributeValue(value: Element, attr: (typeof ATTRIBUTES)[number], key: string, openIdeaExport = false) {
+  const style: TextAttributesOverride = {};
+  let applied = 0;
+  let skipped = 0;
+  // An explicit TextAttributes value defaults to Font.PLAIN.
+  if (attr.token) Object.assign(style, { bold: false, italic: false });
+  if (key.startsWith("PY.") || (openIdeaExport && attr.language === "Go")) style.effect = "none";
+  const options = children(value, "option");
+  const drawn = options.some(
+    (option) => option.getAttribute("name") === "EFFECT_COLOR" && color(option.getAttribute("value")),
+  );
+  for (const option of options) {
+    const name = option.getAttribute("name");
+    const raw = option.getAttribute("value");
+    const c = color(raw);
+    const field =
+      name === "FOREGROUND"
+        ? "foreground"
+        : name === "BACKGROUND"
+          ? "background"
+          : name === "EFFECT_COLOR"
+            ? "effectColor"
+            : name === "ERROR_STRIPE_COLOR"
+              ? "errorStripeColor"
+              : undefined;
+    const supported =
+      field === "foreground"
+        ? !!attr.fg
+        : field === "background"
+          ? !!attr.bg || !!attr.token
+          : field === "errorStripeColor"
+            ? !!attr.stripe
+            : !!attr.effect || !!attr.token;
+    if (openIdeaExport && attr.language === "Go" && name === "BACKGROUND" && raw === null) {
+      style.background = CLEAR_COLOR;
+      applied++;
+    } else if (field && c && supported) {
+      style[field] = c;
+      applied++;
+    } else if (name === "FONT_TYPE" && attr.token && raw && /^[0-3]$/.test(raw)) {
+      style.bold = !!(Number(raw) & 1);
+      style.italic = !!(Number(raw) & 2);
+      applied++;
+    } else if (name === "EFFECT_TYPE" && drawn && (attr.token || attr.effect) && raw && Object.hasOwn(EFFECTS, raw)) {
+      style.effect = EFFECTS[raw];
+      applied++;
+    } else skipped++;
+  }
+  return { style, applied, skipped };
+}
 
 function attributeEntries(section: Element): Element[] {
   const entries = children(section, "option");
@@ -425,6 +696,40 @@ export function parseIcls(
       children(section, "option").map((entry) => [entry.getAttribute("name"), entry] as const),
     ),
   );
+  const parentName = root.getAttribute("parent_scheme") ?? "";
+  const product = children(root, "metaInfo")
+    .flatMap((meta) => children(meta, "property"))
+    .find((property) => property.getAttribute("name") === "ide")
+    ?.textContent?.trim();
+  const openIdeaExport = product === OPENIDEA_ICLS_ID;
+  // GoLand can export a copy without any Go keys or product metadata.
+  const goScheme =
+    !openIdeaExport &&
+    (sourceLanguage === "Go" ||
+      [...entries.keys()].some((key) => key && Object.hasOwn(GO_ATTRIBUTE_NAMES, key)) ||
+      /^goland$/i.test(product ?? ""));
+  const goParentName = parentName.toLowerCase();
+  const goParent = goScheme && Object.hasOwn(GO_ICLS_PARENTS, goParentName) ? GO_ICLS_PARENTS[goParentName] : undefined;
+  const goAttribute = ATTRIBUTES.find((attr) => attr.id === "go.keyword")!;
+  const resolveGoAttribute = (key: string): TextAttributesOverride | undefined => {
+    const seen = new Set<string>();
+    let current: string | undefined = key;
+    while (current && !seen.has(current)) {
+      seen.add(current);
+      const entry = entries.get(current);
+      if (entry) {
+        const value = children(entry, "value")[0];
+        if (value) return readAttributeValue(value, goAttribute, current).style;
+        current = entry.getAttribute("baseAttributes") ?? GO_ICLS_FALLBACKS.get(current);
+      } else if (goParent && Object.hasOwn(goParent, current)) return goParent[current];
+      else {
+        const fallback = GO_ICLS_FALLBACKS.get(current);
+        if (!fallback && GO_ICLS_BASE_KEYS.has(current)) return {};
+        current = fallback;
+      }
+    }
+    return undefined;
+  };
   const inheritedValue = (entry: Element): Element | undefined => {
     const seen = new Set<Element>();
     let current: Element | undefined = entry;
@@ -467,61 +772,19 @@ export function parseIcls(
         const value = inheritedValue(entry);
         const ids = targets(name).filter((id) => winners.get(id) === entry);
         if (!value || !ids.length) {
-          skipped++;
+          if (goParent && Object.hasOwn(GO_ATTRIBUTE_NAMES, name) && resolveGoAttribute(name)) applied++;
+          else skipped++;
           continue;
         }
         for (const id of ids) {
           const attr = ATTRIBUTES.find((a) => a.id === id)!;
-          // An explicit TextAttributes value defaults to Font.PLAIN, not the last alias's style.
-          if (attr.token) merge(id, { bold: false, italic: false });
-          if (name.startsWith("PY.")) merge(id, { effect: "none" });
-          // IntelliJ draws no effect without an effect colour.
-          const drawn = children(value, "option").some(
-            (o) => o.getAttribute("name") === "EFFECT_COLOR" && color(o.getAttribute("value")),
-          );
-          for (const option of children(value, "option")) {
-            const name = option.getAttribute("name");
-            const raw = option.getAttribute("value");
-            const c = color(raw);
-            const field =
-              name === "FOREGROUND"
-                ? "foreground"
-                : name === "BACKGROUND"
-                  ? "background"
-                  : name === "EFFECT_COLOR"
-                    ? "effectColor"
-                    : name === "ERROR_STRIPE_COLOR"
-                      ? "errorStripeColor"
-                      : undefined;
-            const supported =
-              field === "foreground"
-                ? !!attr.fg
-                : field === "background"
-                  ? !!attr.bg || !!attr.token
-                  : field === "errorStripeColor"
-                    ? !!attr.stripe
-                    : !!attr.effect || !!attr.token;
-            if (field && c && supported) {
-              merge(id, { [field]: c });
-              applied++;
-            } else if (name === "FONT_TYPE" && attr.token && raw && /^[0-3]$/.test(raw)) {
-              merge(id, { bold: !!(Number(raw) & 1), italic: !!(Number(raw) & 2) });
-              applied++;
-            } else if (
-              name === "EFFECT_TYPE" &&
-              drawn &&
-              (attr.token || attr.effect) &&
-              raw &&
-              Object.hasOwn(EFFECTS, raw)
-            ) {
-              merge(id, { effect: EFFECTS[raw] });
-              applied++;
-            } else skipped++;
-          }
+          const read = readAttributeValue(value, attr, name, openIdeaExport);
+          if (Object.keys(read.style).length) merge(id, read.style);
+          applied += read.applied;
+          skipped += read.skipped;
         }
       }
   }
-  const parentName = root.getAttribute("parent_scheme") ?? "";
   // IntelliJ replaces a parent's attribute as a whole: any entry of the file, even an empty one or
   // one only naming its baseAttributes, wins.
   if (parentName === "Darcula") {
@@ -532,6 +795,9 @@ export function parseIcls(
   // colour there, not its own DEFAULT_METADATA.
   if (Object.hasOwn(PARENT_ANNOTATIONS, parentName) && !entries.has("ANNOTATION_NAME_ATTRIBUTES"))
     attributes.metadata = { bold: false, italic: false, foreground: PARENT_ANNOTATIONS[parentName]! };
+  const parentText = goParent?.TEXT;
+  if (parentText?.foreground && !entries.has("TEXT") && !entries.has("DEFAULT_TEXT"))
+    attributes.text ??= { ...parentText };
   const bg = attributes.text?.background;
   const rgb = bg ? [1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16)) : [255, 255, 255];
   const dark = rgb[0]! * 0.299 + rgb[1]! * 0.587 + rgb[2]! * 0.114 < 128;
@@ -546,16 +812,26 @@ export function parseIcls(
         : dark
           ? "dark"
           : "light";
-  // GoLand can export a copy without any Go keys or product metadata.
-  const goScheme =
-    sourceLanguage === "Go" ||
-    [...entries.keys()].some((key) => key && Object.hasOwn(GO_ATTRIBUTE_NAMES, key)) ||
-    children(root, "metaInfo").some((meta) =>
-      children(meta, "property").some(
-        (property) => property.getAttribute("name") === "ide" && /^goland$/i.test(property.textContent?.trim() ?? ""),
-      ),
-    );
-  if (goScheme) {
+  if (goParent) {
+    const foreground = attributes.text?.foreground ?? parentText?.foreground ?? "#000000";
+    for (const [key, id] of GO_COLOR_ITEMS) {
+      const fallback = GO_ICLS_FALLBACKS.get(key);
+      // Unmodified Go keys that inherit another Go key can keep that link in the editor.
+      if (!entries.has(key) && !Object.hasOwn(goParent, key) && fallback && Object.hasOwn(GO_ATTRIBUTE_NAMES, fallback))
+        continue;
+      const style = resolveGoAttribute(key);
+      if (style) {
+        attributes[`go.${id}`] = {
+          foreground,
+          background: CLEAR_COLOR,
+          bold: false,
+          italic: false,
+          effect: "none",
+          ...style,
+        };
+      }
+    }
+  } else if (goScheme) {
     // A GoLand field inherits a variable color, and type declarations inherit Class name.
     const defaults: Record<string, string> = {
       "go.field": "identifier",
@@ -566,12 +842,8 @@ export function parseIcls(
     for (const [id, source] of Object.entries(defaults)) {
       attributes[id] ??= { ...(attributes[source] ?? resolvedAttribute(parent, source)) };
     }
-    if (/^(?:darcula|islands dark)$/i.test(parentName)) {
-      for (const [id, foreground] of Object.entries(GO_DARK_COLORS)) {
-        if (!winners.has(id)) attributes[id] = { foreground, bold: false, italic: false };
-      }
-    }
   }
+  if (attributes["go.builtinConstant"]) attributes["go.literalKeyword"] ??= { ...attributes["go.builtinConstant"] };
   return { scheme: { name, parent, attributes }, applied, skipped };
 }
 
@@ -655,7 +927,14 @@ export function exportIcls(
     if ((attr.language || attr.inherit) && !custom?.attributes[attr.id] && !overrides[attr.id]) continue;
     const key = Object.keys(ATTRIBUTE_NAMES).find((key) => ATTRIBUTE_NAMES[key] === attr.id);
     if (!key) continue;
-    const v = values(attr);
+    const v =
+      attr.language === "Go"
+        ? {
+            ...resolvedAttribute(id, attr.id, customs, false, overrides),
+            ...custom?.attributes[attr.id],
+            ...overrides[attr.id],
+          }
+        : values(attr);
     // A cleared effect colour hides the effect. One left unset takes the text's here, and IntelliJ would draw none.
     const effect = v.effect && v.effectColor !== CLEAR_COLOR ? EFFECT_CODES[v.effect] : undefined;
     if (effect && !isHexColor(v.effectColor)) v.effectColor = v.foreground ?? text.foreground;
@@ -667,11 +946,12 @@ export function exportIcls(
       ["ERROR_STRIPE_COLOR", "errorStripeColor"],
     ] as const)
       if (isHexColor(v[field])) opts.push(`<option name="${key}" value="${exportColor(v[field]!)}" />`);
+    if (attr.language === "Go" && v.background === CLEAR_COLOR) opts.push('<option name="BACKGROUND" />');
     if (attr.token) opts.push(`<option name="FONT_TYPE" value="${(v.bold ? 1 : 0) + (v.italic ? 2 : 0)}" />`);
     if (effect) opts.push(`<option name="EFFECT_TYPE" value="${effect}" />`);
     // An empty value keeps the parent scheme's attribute from showing through.
     attributes.push(`    <option name="${key}"><value>${opts.join("")}</value></option>`);
   }
   const parent = custom?.parent ?? (isBuiltinTheme(id) ? themeKind(id) : "dark");
-  return `<scheme name="${escapeXml(name)}" version="142" parent_scheme="${parent === "dark" ? "Darcula" : "Default"}">\n  <colors>\n${colors.join("\n")}\n  </colors>\n  <attributes>\n${attributes.join("\n")}\n  </attributes>\n</scheme>\n`;
+  return `<scheme name="${escapeXml(name)}" version="142" parent_scheme="${parent === "dark" ? "Darcula" : "Default"}">\n  <metaInfo>\n    <property name="ide">${OPENIDEA_ICLS_ID}</property>\n  </metaInfo>\n  <colors>\n${colors.join("\n")}\n  </colors>\n  <attributes>\n${attributes.join("\n")}\n  </attributes>\n</scheme>\n`;
 }

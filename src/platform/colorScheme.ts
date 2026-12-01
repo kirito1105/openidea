@@ -7,7 +7,7 @@
  *
  * Attribute ids are stable (they key `editor.colorOverrides[scheme][id]`).
  */
-import { GO_COLOR_ITEMS, goColorFallbacks } from "./goColorScheme";
+import { GO_COLOR_ITEMS, goColorFallbacks, goDefaultDeclarations } from "./goColorScheme";
 import tokensCss from "@/styles/tokens.css?raw";
 import type { CustomColorSchemes, TextAttributesOverride } from "./editorSettings";
 import { BUILTIN_THEMES, isBuiltinTheme, themeKind, type BuiltinThemeId } from "./themes";
@@ -875,7 +875,8 @@ export function customSchemes(raw: unknown): CustomColorSchemes {
         if (!a || typeof a !== "object") continue;
         const safe: TextAttributesOverride = {};
         for (const key of ["foreground", "background", "effectColor", "errorStripeColor"] as const)
-          if (isHexColor(a[key])) safe[key] = a[key];
+          if (isHexColor(a[key]) || (attr.language === "Go" && key === "background" && a[key] === CLEAR_COLOR))
+            safe[key] = a[key];
         for (const key of ["bold", "italic"] as const) if (typeof a[key] === "boolean") safe[key] = a[key];
         if (a.effect && Object.hasOwn(EFFECT_CSS, a.effect)) safe.effect = a.effect;
         attributes[attr.id] = safe;
@@ -944,14 +945,21 @@ export function resolvedAttribute(
   attrId: string,
   customs: CustomColorSchemes = {},
   redGreen = false,
+  overrides?: Record<string, TextAttributesOverride>,
 ): TextAttributesOverride {
   const attr = ATTRIBUTES.find((a) => a.id === attrId);
   if (!attr) return {};
   const custom = customSchemes(customs)[id];
-  const own = custom?.attributes[attr.id];
-  const vars = resolvedSchemeTokens(id, customs, redGreen);
+  const own = { ...custom?.attributes[attr.id], ...overrides?.[attr.id] };
+  const vars = resolvedSchemeTokens(id, customs, redGreen, overrides);
+  if (attr.language === "Go")
+    for (const [key, value] of goDefaultDeclarations((variable, fallback) => vars.get(variable) ?? fallback))
+      vars.set(key, value);
   if (attr.language) {
-    const scoped = overrideDeclarations(custom?.attributes, attr.language);
+    const scoped = [
+      ...overrideDeclarations(custom?.attributes, attr.language),
+      ...overrideDeclarations(overrides, attr.language),
+    ];
     for (const [key, value] of scoped) vars.set(key, value);
     if (attr.language === "Python")
       for (const [key, fallback] of pythonFallbacks(
@@ -1043,15 +1051,23 @@ export function schemeCss(
     if (bg) decls.push(["--bg-editor", bg], ["--bg-editor-gutter", gutter ?? bg]);
   }
   decls.push(...overrideDeclarations(overrides?.[id]));
+  const goOverrides = [
+    ...overrideDeclarations(valid[id]?.attributes, "Go"),
+    ...overrideDeclarations(overrides?.[id], "Go"),
+  ];
+  if (goOverrides.length) decls.push(...goDefaultDeclarations((variable, fallback) => `var(${variable}, ${fallback})`));
   const body = [...new Map(decls)]
     .filter(([k, v]) => /^--[\w-]+$/.test(k) && SAFE.test(v))
     .map(([k, v]) => `  ${k}: ${v} !important;`);
   let css = body.length ? `:root {\n${body.join("\n")}\n}\n` : "";
   for (const language of Object.values(SCHEME_LANGUAGE_SCOPES)) {
-    const scoped = [
-      ...overrideDeclarations(valid[id]?.attributes, language),
-      ...overrideDeclarations(overrides?.[id], language),
-    ];
+    const scoped =
+      language === "Go"
+        ? goOverrides
+        : [
+            ...overrideDeclarations(valid[id]?.attributes, language),
+            ...overrideDeclarations(overrides?.[id], language),
+          ];
     if (language === "Python" && scoped.length) {
       const redGreen = !!el?.hasAttribute("data-red-green");
       for (const [key, fallback] of pythonFallbacks(

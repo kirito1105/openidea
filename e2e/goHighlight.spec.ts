@@ -5,8 +5,12 @@ test("gopls constants and globals use the Go scheme attributes", async ({ page }
   const constant = page.locator(".cm-sem-constant").filter({ hasText: /^LocalLimit$/ });
   await expect(constant).toHaveText("LocalLimit");
   await expect(constant).toHaveCSS("color", "rgb(34, 68, 102)");
-  await expect(page.locator(".cm-sem-global")).toHaveText("Global");
-  await expect(page.locator(".cm-sem-global")).toHaveCSS("color", "rgb(51, 85, 119)");
+  const packageLocal = page.locator(".cm-sem-go-package-variable");
+  await expect(packageLocal).toHaveText("internal");
+  await expect(packageLocal).toHaveCSS("color", "rgb(51, 85, 119)");
+  const exported = page.locator(".cm-sem-go-exported-variable");
+  await expect(exported).toHaveText("Global");
+  await expect(exported).toHaveCSS("color", "rgb(188, 190, 196)");
   await expect(page.locator(".cm-sem-namespace").filter({ hasText: /^fmt$/ })).toHaveText("fmt");
 });
 
@@ -49,6 +53,9 @@ test("Go methods and functions use the colors of their call or value role", asyn
 test("Go punctuation and struct tag fields can be colored independently", async ({ page }) => {
   await page.goto("/e2e/goHighlight.html");
   await expect(page.locator(".cm-sem-go-dot").first()).toHaveCSS("color", "rgb(34, 119, 51)");
+  await expect(page.locator(".cm-sem-go-operator").first()).toHaveCSS("color", "rgb(17, 34, 51)");
+  await expect(page.locator(".cm-sem-go-comma").first()).toHaveCSS("color", "rgb(188, 190, 196)");
+  await expect(page.locator(".cm-sem-go-comma").first()).toHaveCSS("font-weight", "400");
   await expect(page.locator(".cm-sem-go-parentheses").first()).toHaveCSS("color", "rgb(136, 51, 153)");
   await expect(page.locator(".cm-sem-go-tag-key")).toHaveText("json");
   await expect(page.locator(".cm-sem-go-tag-key")).toHaveCSS("color", "rgb(153, 102, 34)");

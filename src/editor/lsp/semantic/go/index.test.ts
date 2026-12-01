@@ -4,10 +4,42 @@ import { findLanguageDescription, loadSupport } from "@/editor/core/cm/languages
 import { semanticRanges } from "../index";
 
 const doc = Text.of(["name"]);
+
+async function goRoles(source: string, input: [spelling: string, type: string, modifiers?: string[]][]) {
+  const support = await loadSupport(findLanguageDescription("Go", "test.go")!);
+  const tokenTypes = [...new Set(input.map(([, type]) => type))];
+  const tokenModifiers = [...new Set(input.flatMap(([, , modifiers]) => modifiers ?? []))];
+  let end = 0;
+  const data = input.flatMap(([spelling, type, modifiers = []]) => {
+    const from = source.indexOf(spelling, end);
+    end = from + spelling.length;
+    const bits = modifiers.reduce((mask, modifier) => mask | (1 << tokenModifiers.indexOf(modifier)), 0);
+    return [0, from, spelling.length, tokenTypes.indexOf(type), bits];
+  });
+  const ranges = semanticRanges(
+    Text.of([source]),
+    { tokenTypes, tokenModifiers, data },
+    false,
+    "go",
+    support!.language.parser.parse(source),
+  );
+  return data
+    .filter((_, index) => index % 5 === 1)
+    .map((from) => {
+      const range = ranges.find((range) => range.from === from && range.source === undefined);
+      return (
+        range?.className
+          .split(" ")
+          .filter((className) => className.startsWith("cm-sem-go-"))
+          .map((className) => className.slice("cm-sem-go-".length)) ?? []
+      );
+    });
+}
+
 describe("Go semantic tokens", () => {
   it.each([
     [["readonly"], ["cm-sem-constant", "cm-sem-go-local-constant"]],
-    [["static"], ["cm-sem-global", "cm-sem-static"]],
+    [["static"], ["cm-sem-global", "cm-sem-go-package-variable", "cm-sem-static"]],
     [
       ["readonly", "static"],
       ["cm-sem-constant", "cm-sem-go-package-constant", "cm-sem-static"],
@@ -45,7 +77,7 @@ describe("Go semantic tokens", () => {
   it("retains package, field and function roles from the common decoder", () => {
     for (const [type, expected] of [
       ["namespace", "cm-sem-namespace"],
-      ["property", "cm-sem-property"],
+      ["property", "cm-sem-property cm-sem-go-local-field"],
       ["function", "cm-sem-function"],
       ["type", "cm-sem-type"],
       ["typeParameter", "cm-sem-typeParameter"],
@@ -180,6 +212,150 @@ describe("Go semantic tokens", () => {
       support!.language.parser.parse(line),
     );
     expect(ranges.find((range) => range.from === from)?.className).toContain(`cm-sem-go-${role}`);
+  });
+
+  it("uses independent settings for package-local variables, fields and builtins", async () => {
+    expect(
+      await goRoles("var global int; type T struct { field int }; func f() { println(global) }", [
+        ["global", "variable", ["definition", "static"]],
+        ["int", "type", ["defaultLibrary"]],
+        ["field", "property", ["definition"]],
+        ["println", "function", ["defaultLibrary"]],
+        ["global", "variable", ["static"]],
+      ]),
+    ).toEqual([
+      ["package-variable"],
+      ["builtin-type-reference"],
+      ["local-field"],
+      ["builtin-function-call"],
+      ["package-variable"],
+    ]);
+  });
+
+  it("keeps calling a parameter in the parameter role", async () => {
+    expect(
+      await goRoles("func f(cb func()) { cb() }", [
+        ["cb", "parameter", ["definition"]],
+        ["cb", "parameter"],
+      ]),
+    ).toEqual([[], []]);
+  });
+
+  it("uses the short reassignment role when the existing binding is a parameter or receiver", async () => {
+    expect(
+      await goRoles("func (recv T) f(arg int) { recv, arg, extra := recv, 1, 2; _, _, _ = recv, arg, extra }", [
+        ["recv", "parameter", ["definition"]],
+        ["arg", "parameter", ["definition"]],
+        ["recv", "parameter"],
+        ["arg", "parameter"],
+        ["recv", "parameter"],
+      ]),
+    ).toEqual([["receiver"], [], ["short-reassignment"], ["short-reassignment"], ["receiver"]]);
+  });
+
+  it("keeps indexed values in their variable and field roles", async () => {
+    expect(
+      await goRoles("func f() { callbacks[0](); callbacks[i](); object.handlers[i]() }", [
+        ["callbacks", "variable"],
+        ["callbacks", "variable"],
+        ["handlers", "property"],
+      ]),
+    ).toEqual([[], [], ["local-field"]]);
+  });
+
+  it("uses the type specification color for references to same-file named types", async () => {
+    expect(
+      await goRoles(
+        'import "net/http"; type Base struct{}; type Client Base; type Alias = Base; func f(){ type Client struct{}; var _ Client }; var _ Client; var _ Alias; var _ http.Client',
+        [
+          ["Base", "type", ["definition", "struct"]],
+          ["Client", "type", ["definition", "struct"]],
+          ["Alias", "type", ["definition", "struct"]],
+          ["Client", "type", ["definition", "struct", "shadowing"]],
+          ["Client", "type", ["struct"]],
+          ["Client", "type", ["struct"]],
+          ["Alias", "type", ["struct"]],
+          ["Client", "type", ["struct"]],
+        ],
+      ),
+    ).toEqual([
+      ["type-declaration", "exported-struct"],
+      ["type-declaration"],
+      ["type-declaration"],
+      ["type-declaration", "exported-struct"],
+      ["exported-struct-reference"],
+      [],
+      [],
+      ["exported-struct-reference"],
+    ]);
+  });
+
+  it("colors scope declarations and references through the end of their lexical scope", async () => {
+    expect(
+      await goRoles(
+        "func f() { if scoped := 1; scoped > 0 { var fresh = scoped; _ = fresh }; scoped := 2; _ = scoped }",
+        [
+          ["scoped", "variable", ["definition"]],
+          ["scoped", "variable"],
+          ["fresh", "variable", ["definition"]],
+          ["scoped", "variable"],
+          ["fresh", "variable"],
+          ["scoped", "variable", ["definition"]],
+          ["scoped", "variable"],
+        ],
+      ),
+    ).toEqual([
+      ["scope-variable"],
+      ["scope-variable"],
+      ["scope-variable"],
+      ["scope-variable"],
+      ["scope-variable"],
+      [],
+      [],
+    ]);
+  });
+
+  it("keeps the range and type switch bindings scoped and a select-only binding local", async () => {
+    expect(
+      await goRoles(
+        "func f(input any, ch chan int) { for idx := range 3 { _ = idx }; switch item := input.(type) { case string: _ = item; default: _ = item }; select { case value := <-ch: _ = value; default: } }",
+        [
+          ["idx", "variable", ["definition"]],
+          ["idx", "variable"],
+          ["item", "variable", ["definition"]],
+          ["item", "variable"],
+          ["item", "variable"],
+          ["value", "variable", ["definition"]],
+          ["value", "variable"],
+        ],
+      ),
+    ).toEqual([
+      ["scope-variable"],
+      ["scope-variable"],
+      ["scope-variable"],
+      ["scope-variable"],
+      ["scope-variable"],
+      [],
+      [],
+    ]);
+  });
+
+  it("carries the gopls shadowing bit to uses of the correct binding", async () => {
+    expect(
+      await goRoles(
+        "func f() { value := 1; { value := value + 1; _ = value; { value, fresh := value, 2; _ = value } }; _ = value }",
+        [
+          ["value", "variable", ["definition"]],
+          ["value", "variable", ["definition", "shadowing"]],
+          ["value", "variable"],
+          ["value", "variable"],
+          ["value", "variable", ["definition", "shadowing"]],
+          ["value", "variable"],
+          ["value", "variable"],
+          ["value", "variable"],
+        ],
+      ),
+    ).toEqual([[], ["shadowing"], [], ["shadowing"], ["shadowing"], ["shadowing"], ["shadowing"], []]);
   });
 
   it("distinguishes bare package constant references from shadowing local constants", async () => {

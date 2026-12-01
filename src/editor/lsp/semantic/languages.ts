@@ -7,6 +7,7 @@ import type { EditorState, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { Tree } from "@lezer/common";
 import type { ContributedIntention } from "@/editor/api";
+import type { SemanticTokens } from "@/platform/ipc";
 
 /** One decorated range; `source` says which parse-tree pass produced it. */
 export interface SemanticRange {
@@ -43,7 +44,7 @@ export interface ConstructDoc {
 
 export interface LanguageSemantics {
   /** Classifies identifiers from the parse tree (`"from:to"` → kind). */
-  symbolKinds?(tree: Tree, doc: Text): Map<string, string>;
+  symbolKinds?(tree: Tree, doc: Text, tokens?: SemanticTokens): Map<string, string>;
   /** Parse-tree ranges styling what the LSP tokens do not cover; `format` is `editor.docstringFormat`. */
   syntaxRanges?(tree: Tree, doc: Text, symbols: Map<string, string>, format?: string): SemanticRange[];
   /** Fast local guesses shown while the server is pending. */

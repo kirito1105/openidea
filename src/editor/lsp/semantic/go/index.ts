@@ -1,11 +1,12 @@
 import type { Text } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
+import type { SemanticTokens } from "@/platform/ipc";
 import { registerLanguageSemantics, type LanguageSemantics, type SemanticRange } from "../languages";
 import { goSyntaxRanges } from "./syntax";
 
 // A selector is a callee only at its selected name, and a call's arguments
 // are separate from the callee. Follow the base through type arguments.
-function isCallTarget(name: SyntaxNode): boolean {
+function isCallTarget(name: SyntaxNode, allowTypeArgs = false): boolean {
   let expr = name;
   if (expr.name === "FieldName" && expr.parent?.name === "SelectorExpr") expr = expr.parent;
   while (expr.parent) {
@@ -15,7 +16,7 @@ function isCallTarget(name: SyntaxNode): boolean {
         return parent.firstChild?.from === expr.from;
       case "ParameterizedExpr":
       case "IndexExpr":
-        if (parent.firstChild?.from !== expr.from) return false;
+        if (!allowTypeArgs || parent.firstChild?.from !== expr.from) return false;
         break;
       case "ParenthesizedExpr":
         break;
@@ -51,7 +52,7 @@ function isMethodReceiver(name: SyntaxNode, doc: Text): boolean {
 }
 
 const definedTypes = new Set(["type", "struct", "interface"]);
-const scopedStatements = new Set(["IfStatement", "ForClause", "SwitchStatement", "TypeSwitchStatement"]);
+const scopedStatements = new Set(["IfStatement", "ForStatement", "SwitchStatement", "TypeSwitchStatement"]);
 
 function packageDeclaration(node: SyntaxNode | undefined): boolean {
   if (node?.name !== "DefName") return false;
@@ -111,6 +112,126 @@ function constantRole(atPackage: boolean, exported: boolean): string {
   return exported ? "exported-constant" : "package-constant";
 }
 
+function scopeDeclared(name: SyntaxNode | undefined): boolean {
+  if (name?.name !== "DefName") return false;
+  for (let parent = name.parent; parent; parent = parent.parent) {
+    if (scopedStatements.has(parent.name)) return true;
+  }
+  return false;
+}
+
+function caseEnd(header: SyntaxNode): number {
+  for (let next = header.nextSibling; next; next = next.nextSibling) {
+    if (next.name === "Case") return next.from;
+  }
+  return header.parent!.to;
+}
+
+function bindingScopes(name: SyntaxNode, isVariable: boolean): { from: number; to: number }[] {
+  const declaration = name.parent;
+  if (!declaration) return [];
+  if (declaration.name === "TypeSwitchStatement") {
+    // Each case has its own binding, and the guard's name is unavailable in the header.
+    const cases = declaration.getChild("SwitchBlock")?.getChildren("Case") ?? [];
+    return cases.map((header) => ({ from: header.to, to: caseEnd(header) }));
+  }
+  const start = isVariable ? declaration.to : name.from;
+  for (let child = declaration, scope = child.parent; scope; child = scope, scope = scope.parent) {
+    if (scope.name === "Case") return [{ from: scope.to, to: caseEnd(scope) }];
+    if (scope.name === "SwitchBlock" || scope.name === "SelectBlock") {
+      return [{ from: start, to: caseEnd(child) }];
+    }
+    if (scope.name === "Block" || scopedStatements.has(scope.name)) {
+      return [{ from: start, to: scope.to }];
+    }
+    if (scope.name === "SourceFile" && !isVariable) return [{ from: scope.from, to: scope.to }];
+  }
+  return [];
+}
+
+type Binding = { from: number; to: number; role: string | undefined };
+
+function symbolKinds(tree: Tree, doc: Text, tokens?: SemanticTokens): Map<string, string> {
+  const kinds = packageConstantReferences(tree, doc);
+  const variable = tokens?.tokenTypes.indexOf("variable") ?? -1;
+  const typeName = tokens?.tokenTypes.indexOf("type") ?? -1;
+  if (!tokens || (variable < 0 && typeName < 0)) return kinds;
+
+  const { data, tokenModifiers } = tokens;
+  const mask = (...names: string[]) =>
+    names.reduce((bits, name) => {
+      const bit = tokenModifiers.indexOf(name);
+      return bit < 0 ? bits : bits | (1 << bit);
+    }, 0);
+  const declarationMask = mask("definition", "declaration");
+  const shadowingMask = mask("shadowing");
+  const nonLocalMask = mask("readonly", "constant", "static", "defaultLibrary", "global");
+  const typeShapeMask = mask("struct", "interface");
+  const variableBindings = new Map<string, Binding[]>();
+  const typeBindings = new Map<string, Binding[]>();
+  const references: number[] = [];
+  let hasColoredBinding = false;
+
+  // gopls provides scope information on definitions, and reports the underlying
+  // shape of types. Attach the declaration-based roles to each visible binding.
+  for (let i = 0; i + 4 < data.length; i += 5) {
+    const mods = data[i + 4]!;
+    const isVariable = data[i + 3] === variable;
+    if (!isVariable && (data[i + 3] !== typeName || (mods & typeShapeMask) === 0)) continue;
+    if ((mods & nonLocalMask) !== 0) continue;
+    const row = data[i]! + 1;
+    if (row < 1 || row > doc.lines) continue;
+    const line = doc.line(row);
+    const from = line.from + data[i + 1]!;
+    const to = from + data[i + 2]!;
+    if (from < line.from || from >= to || to > line.to) continue;
+    if ((mods & declarationMask) === 0) {
+      references.push(from, to, data[i + 3]!);
+      continue;
+    }
+    const name = tree.resolveInner(from, 1);
+    if (name.name !== "DefName" || name.from !== from || name.to !== to) continue;
+    const spelling = doc.sliceString(from, to);
+    if (spelling === "_") continue;
+    let role: string | undefined;
+    if (isVariable) {
+      if (packageDeclaration(name)) continue;
+      if ((mods & shadowingMask) !== 0) role = "shadowing";
+      else if (scopeDeclared(name)) role = "scope-variable";
+    } else {
+      const spec = name.parent;
+      if (spec?.name !== "TypeSpec") continue;
+      if (!spec.getChild("StructType") && !spec.getChild("InterfaceType")) role = "type-spec-reference";
+    }
+    if (role) hasColoredBinding = true;
+    const bindings = isVariable ? variableBindings : typeBindings;
+    let definitions = bindings.get(spelling);
+    if (!definitions) bindings.set(spelling, (definitions = []));
+    for (const scope of bindingScopes(name, isVariable)) definitions.push({ ...scope, role });
+  }
+  if (!hasColoredBinding) return kinds;
+
+  for (let i = 0; i < references.length; i += 3) {
+    const from = references[i]!;
+    const to = references[i + 1]!;
+    const isVariable = references[i + 2] === variable;
+    const candidates = (isVariable ? variableBindings : typeBindings).get(doc.sliceString(from, to));
+    if (!candidates?.some(({ role }) => role)) continue;
+    if (!isVariable) {
+      const name = tree.resolveInner(from, 1);
+      if (name.name === "FieldName" || name.parent?.name === "QualifiedType") continue;
+    }
+    let binding: Binding | undefined;
+    for (const candidate of candidates) {
+      if (candidate.from <= from && to <= candidate.to && (!binding || candidate.from > binding.from)) {
+        binding = candidate;
+      }
+    }
+    if (binding?.role) kinds.set(`${from}:${to}`, binding.role);
+  }
+  return kinds;
+}
+
 function goVariableRole(
   name: SyntaxNode | undefined,
   doc: Text,
@@ -118,8 +239,8 @@ function goVariableRole(
   declaration: boolean,
   exported: boolean,
   atPackage: boolean,
+  kind: string | undefined,
 ): string | undefined {
-  const callable = name && isCallTarget(name);
   if (modifiers.includes("defaultLibrary")) {
     return name && doc.sliceString(name.from, name.to) !== "nil" && modifiers.includes("readonly")
       ? "builtin-constant"
@@ -128,26 +249,17 @@ function goVariableRole(
   if (modifiers.includes("readonly")) {
     return constantRole(atPackage || name?.name === "FieldName", exported);
   }
-  if (callable)
+  if (modifiers.includes("constant")) return undefined;
+  if (name && isCallTarget(name))
     return atPackage ? (exported ? "exported-variable-call" : "package-variable-call") : "local-variable-call";
-  if (atPackage) return exported ? "exported-variable" : undefined;
-  const parent = name?.parent;
-  if (name?.name === "DefName" && parent?.getChild(":=")) {
-    if (!declaration) return "short-reassignment";
-    if (
-      parent.name === "RangeClause" ||
-      parent.name === "ReceiveStatement" ||
-      parent.name === "TypeSwitchStatement" ||
-      scopedStatements.has(parent.parent?.name ?? "")
-    ) {
-      return "scope-variable";
-    }
-  }
+  if (atPackage) return exported ? "exported-variable" : "package-variable";
+  if (modifiers.includes("shadowing") || kind === "shadowing") return "shadowing";
+  if ((declaration && scopeDeclared(name)) || kind === "scope-variable") return "scope-variable";
   return undefined;
 }
 
 const goSemantics: LanguageSemantics = {
-  symbolKinds: packageConstantReferences,
+  symbolKinds,
   syntaxRanges: goSyntaxRanges,
   fallbackRanges(tree, doc) {
     const ranges: SemanticRange[] = [];
@@ -160,7 +272,7 @@ const goSemantics: LanguageSemantics = {
           ranges.push({ from, to, className: `cm-sem-go-${role}`, source: "fallback" });
         } else if (name === "LabelName") {
           ranges.push({ from, to, className: "cm-sem-go-label", source: "fallback" });
-        } else if (name === "VariableName" && !isCallTarget(node)) {
+        } else if (name === "VariableName" && !isCallTarget(node, true)) {
           ranges.push({ from, to, className: "cm-sem-go-plain-identifier", source: "fallback" });
         }
       },
@@ -179,27 +291,34 @@ const goSemantics: LanguageSemantics = {
       classes.length = 0;
       return;
     }
+    if (
+      (type === "variable" || type === "parameter") &&
+      !declaration &&
+      name?.name === "DefName" &&
+      name.parent?.getChild(":=") &&
+      doc.sliceString(name.from, name.to) !== "_"
+    ) {
+      add("short-reassignment");
+      return;
+    }
     if (type === "variable") {
       const readonly = modifiers.includes("readonly");
       const atPackage =
         modifiers.includes("static") || packageDeclaration(name) || (readonly && kind === "package-constant");
       if (readonly && !classes.includes("cm-sem-constant")) classes.push("cm-sem-constant");
       else if (atPackage && !classes.includes("cm-sem-constant")) classes.push("cm-sem-global");
-      const role = goVariableRole(name, doc, modifiers, declaration, exported, atPackage);
+      if (!atPackage && !builtin && !classes.includes("cm-sem-constant")) classes.unshift("cm-sem-variable");
+      const role = goVariableRole(name, doc, modifiers, declaration, exported, atPackage, kind);
       if (role) add(role);
     }
     if (type === "parameter") {
-      if (name?.from === from && isMethodReceiver(name, doc)) {
-        add("receiver");
-        return;
-      }
-      if (name && isCallTarget(name)) add("local-variable-call");
+      if (name?.from === from && isMethodReceiver(name, doc)) add("receiver");
     }
-    if ((type === "variable" || type === "parameter") && modifiers.includes("shadowing")) add("shadowing");
+    if (definedTypes.has(type) && builtin && !declaration) add("builtin-type-reference");
     if (definedTypes.has(type) && !builtin) {
       if (declaration) add("type-declaration");
       const spec = declaration && name?.parent?.name === "TypeSpec" ? name.parent : undefined;
-      const kind = spec
+      const shape = spec
         ? spec.getChild("StructType")
           ? "struct"
           : spec.getChild("InterfaceType")
@@ -210,17 +329,20 @@ const goSemantics: LanguageSemantics = {
           : type === "interface" || modifiers.includes("interface")
             ? "interface"
             : undefined;
-      if (kind) add((exported ? "exported-" : "local-") + kind + (declaration ? "" : "-reference"));
+      if (shape && kind !== "type-spec-reference") {
+        add((exported ? "exported-" : "local-") + shape + (declaration ? "" : "-reference"));
+      }
     }
     if (type === "label") add("label");
     if (type === "property") {
       if (name && isCallTarget(name)) add(exported ? "exported-field-call" : "field-call");
-      else if (exported) add("exported-field");
+      else add(exported ? "exported-field" : "local-field");
     }
     if (type === "function" || type === "method") {
-      const asValue = !declaration && name?.from === from && !isCallTarget(name);
+      const call = name?.from === from && isCallTarget(name, true);
+      const asValue = !declaration && name?.from === from && !call;
       if (asValue) add("function-value");
-      if (builtin && asValue) add("builtin-function");
+      if (builtin) add(call ? "builtin-function-call" : "builtin-function");
       else if (exported) add(declaration || asValue ? "exported-function" : "exported-function-call");
     }
   },

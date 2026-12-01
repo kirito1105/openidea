@@ -7,6 +7,7 @@ const punctuation = new Map([
   [":", "go-colon"],
   [",", "go-comma"],
   [".", "go-dot"],
+  ["...", "go-dot"],
   ["[", "go-brackets"],
   ["]", "go-brackets"],
   ["{", "go-braces"],
@@ -26,28 +27,34 @@ const operators = new Set([
   "=",
   ":=",
   "<-",
-  "...",
-  "~",
 ]);
 
-const constraintToken = /[\p{L}\p{N}_.]+|[()]|&&|\|\||[!,]/gu;
-const reference = /\[([\p{L}_][\p{L}\p{N}_.]*)\](?![[(])/gu;
-// A struct tag key cannot contain ASCII control characters.
+const directiveKeyword =
+  /^\/\/([ \t]*\+build|line|export|go:(?:generate|noescape|nosplit|linkname|nowritebarrierrec|build|embed|debug))(?=[ \t\r]|$)/;
+const legacyConstraintToken = /[\p{L}\p{Nd}_.]+|[!,]/gu;
+const constraintToken = /[\p{L}\p{Nd}_.]+|[()!]|&&|\|\|/gu;
+const reference =
+  /(?<![^\p{P}\s])(?<!\])\[\*?([\p{L}_][\p{L}\p{Nd}_]*(?:\.[\p{L}_][\p{L}\p{Nd}_]*)*)\](?![[(]|[^\p{P}\s])/gu;
+const badCharacter = /[^\p{L}\p{Nd}_ \t\r\n;:,.()[\]{}+\-*/%&|^<>=!~]/gu;
+// A struct tag key cannot contain ASCII spaces or control characters.
 // eslint-disable-next-line no-control-regex
-const tagPair = /([^\s:"\x00-\x1f\x7f]+):("(?:[^"\\\r\n]|\\.)*")/g;
-const validEscape = /^\\(?:[abfnrtv\\]|[0-3][0-7]{2}|x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8})/;
+const tagPair = /( *)([^:"\x00-\x20\x7f]+):("(?:[^"\\\r\n]|\\.)*")/gy;
+const escapeSequence = /\\(?:\d{1,3}|x[^\\'"\r\n]{0,2}|u[^\\'"\r\n]{0,4}|U[^\\'"\r\n]{0,8}|[^\r\n])?/gu;
+const validEscape = /^\\(?:[abfnrtv\\]|[0-3][0-7]{2}|x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8})$/;
 
 type AddRange = (from: number, to: number, token: string) => void;
 
 function commentParts(text: string, offset: number, add: AddRange): void {
-  const directive = /^(?:\/\/\s*\+build\b|\/\/go:[a-zA-Z]\w*)/.exec(text)?.[0];
+  const directive = directiveKeyword.exec(text);
   if (directive) {
-    const start = directive.search(/[+g]/);
-    add(offset + start, offset + directive.length, "go-comment-keyword");
-    if (/(?:\+build|:build)$/.test(directive)) {
-      for (const match of text.slice(directive.length).matchAll(constraintToken)) {
+    const keyword = directive[1]!.trimStart();
+    const end = directive[0].length;
+    add(offset + end - keyword.length, offset + end, "go-comment-keyword");
+    if (keyword === "+build" || keyword === "go:build") {
+      const pattern = keyword === "+build" ? legacyConstraintToken : constraintToken;
+      for (const match of text.slice(end).matchAll(pattern)) {
         const part = match[0];
-        const from = offset + directive.length + match.index;
+        const from = offset + end + match.index;
         const token =
           part === "(" || part === ")"
             ? "go-build-parentheses"
@@ -60,8 +67,9 @@ function commentParts(text: string, offset: number, add: AddRange): void {
     return;
   }
   for (const match of text.matchAll(reference)) {
-    const from = offset + match.index + 1;
-    add(from, from + match[1]!.length, "go-comment-reference");
+    const name = match[1]!;
+    const from = offset + match.index + match[0].indexOf(name);
+    add(from, from + name.length, "go-comment-reference");
   }
 }
 
@@ -69,27 +77,24 @@ function structTagParts(text: string, offset: number, add: AddRange): void {
   const body = text.slice(1, -1);
   let end = 0;
   for (const match of body.matchAll(tagPair)) {
-    const start = offset + 1 + match.index;
-    const keyEnd = start + match[1]!.length;
+    const start = offset + 1 + match.index + match[1]!.length;
+    const keyEnd = start + match[2]!.length;
     add(offset + 1 + end, start, "go-tag-text");
     add(start, keyEnd, "go-tag-key");
     add(keyEnd, keyEnd + 1, "go-tag-colon");
-    add(keyEnd + 1, start + match[0].length, "go-tag-value");
     end = match.index + match[0].length;
+    add(keyEnd + 1, offset + 1 + end, "go-tag-value");
   }
   add(offset + 1 + end, offset + text.length - 1, "go-tag-text");
 }
 
 function escapeParts(text: string, offset: number, add: AddRange): void {
-  const quote = text[0];
-  if (quote !== '"' && quote !== "'") return;
-  const end = text.endsWith(quote) ? text.length - 1 : text.length;
-  for (let i = text.indexOf("\\", 1); i >= 0 && i < end;) {
-    const escape = validEscape.exec(text.slice(i, end))?.[0];
-    const size = escape?.length ?? Math.min(2, end - i);
-    const valid = escape !== undefined || text[i + 1] === quote;
-    add(offset + i, offset + i + size, valid ? "go-valid-escape" : "go-invalid-escape");
-    i = text.indexOf("\\", i + size);
+  if (!text.startsWith('"')) return;
+  for (const { 0: escape, index } of text.matchAll(escapeSequence)) {
+    const codePoint = /^\\[uU]/.test(escape) ? Number.parseInt(escape.slice(2), 16) : 0;
+    const validCodePoint = codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff);
+    const valid = escape === '\\"' || (validEscape.test(escape) && validCodePoint);
+    add(offset + index, offset + index + escape.length, valid ? "go-valid-escape" : "go-invalid-escape");
   }
 }
 
@@ -97,6 +102,15 @@ export function goSyntaxRanges(tree: Tree, doc: Text): SemanticRange[] {
   const ranges: SemanticRange[] = [];
   const add: AddRange = (from, to, token) => {
     if (to > from) ranges.push({ from, to, className: "cm-sem-" + token, source: "syntax" });
+  };
+  // The parser accepts punctuation and symbols as non-ASCII identifier characters.
+  let codeFrom = 0;
+  const addBadCharacters = (to: number) => {
+    for (const match of doc.sliceString(codeFrom, to).matchAll(badCharacter)) {
+      const from = codeFrom + match.index;
+      if (from === 0 && match[0] === "\uFEFF") continue;
+      add(from, from + match[0].length, "go-bad-character");
+    }
   };
   tree.iterate({
     enter(node) {
@@ -106,12 +120,17 @@ export function goSyntaxRanges(tree: Tree, doc: Text): SemanticRange[] {
         add(from, to, punctuationToken);
       } else if (operators.has(name)) {
         add(from, to, "go-operator");
-      } else if (node.type.isError && !node.node.firstChild) {
-        add(from, to, "go-bad-character");
+      } else if (name === "make" || name === "new") {
+        add(from, to, "go-builtin-function-call");
       } else if (name === "LineComment" || name === "BlockComment") {
+        addBadCharacters(from);
+        codeFrom = to;
         if (name === "BlockComment") add(from, to, "go-block-comment");
         commentParts(doc.sliceString(from, to), from, add);
       } else if (name === "String" || name === "Rune") {
+        addBadCharacters(from);
+        codeFrom = to;
+        if (name === "Rune") return;
         const text = doc.sliceString(from, to);
         if (
           text.charCodeAt(0) === 96 &&
@@ -125,5 +144,6 @@ export function goSyntaxRanges(tree: Tree, doc: Text): SemanticRange[] {
       }
     },
   });
+  addBadCharacters(tree.length);
   return ranges;
 }

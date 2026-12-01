@@ -528,6 +528,7 @@ export const JAVA_TAGS: Parameters<typeof styleTags>[0] = {
 
 const GO_TAGS: Parameters<typeof styleTags>[0] = {
   default: t.controlKeyword,
+  "~": t.content,
   "PackageClause/DefName ImportSpec/DefName QualifiedType/VariableName": t.namespace,
   "MethodDecl/FieldName MethodElem/FieldName": t.function(t.definition(t.variableName)),
   "CallExpr/SelectorExpr/FieldName": t.function(t.propertyName),

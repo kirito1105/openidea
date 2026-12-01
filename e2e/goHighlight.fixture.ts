@@ -31,6 +31,7 @@ const lines = [
   "  case cmdmsg.ModType_Space:",
   "  }",
   "}",
+  "var internal = 1",
 ];
 const types = ["variable", "namespace", "function", "method", "property", "type", "parameter"];
 const token = (row: number, name: string, type: string, modifiers = 0, start = 0) => [
@@ -70,6 +71,7 @@ commands.lspSemanticTokens = async () => ({
       ...token(13, "LocalLimit", "variable", 5),
       ...token(15, "cmdmsg", "namespace"),
       ...token(15, "ModType_Space", "variable", 1),
+      ...token(lines.indexOf("var internal = 1"), "internal", "variable", 6),
     ],
   },
 });
@@ -80,12 +82,16 @@ style.textContent = schemeCss("dark", {
     "go.globalVariable": { foreground: "#335577" },
     "go.packageReference": { foreground: "#AFBF7E" },
     "go.functionCall": { foreground: "#B09D79" },
+    "go.exportedFunctionCall": { foreground: "#B09D79" },
     "go.field": { foreground: "#BCBEC4" },
     "go.className": { foreground: "#6FAFBD" },
     "go.predefinedType": { foreground: "#CC7832" },
+    "go.predefinedFunction": { foreground: "#CC7832" },
     "go.predefined": { foreground: "#CC7832" },
+    "go.builtinConstant": { foreground: "#CC7832" },
     "go.literalKeyword": { foreground: "#CC7832" },
     "go.dot": { foreground: "#227733" },
+    "go.operator": { foreground: "#112233", bold: true },
     "go.parentheses": { foreground: "#883399" },
     "go.tagKey": { foreground: "#996622" },
     "go.tagValue": { foreground: "#226699" },

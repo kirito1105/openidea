@@ -41,7 +41,7 @@ import {
   customSchemes,
   type AttributeDef,
 } from "@/platform/colorScheme";
-import { goColorFallbacks } from "@/platform/goColorScheme";
+import { goColorFallbacks, goDefaultDeclarations } from "@/platform/goColorScheme";
 import { HEX_COLOR } from "../../model/schema";
 import { Row, Select } from "../../components/Form";
 import { useSetting } from "../../components/context";
@@ -155,6 +155,9 @@ function previewVars(
       vars[k] = v;
   vars["--bg-editor"] = tokens.get("--bg-editor") ?? tokens.get("--bg-island") ?? "";
   for (const [key, value] of overrideDeclarations(o)) vars[key] = value;
+  if (language === "Go")
+    for (const [key, value] of goDefaultDeclarations((variable, fallback) => vars[variable] ?? fallback))
+      vars[key] = value;
   if (language) {
     for (const [key, value] of overrideDeclarations(customs[id]?.attributes, language)) vars[key] = value;
     for (const [key, value] of overrideDeclarations(o, language)) vars[key] = value;

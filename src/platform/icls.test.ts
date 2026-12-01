@@ -6,11 +6,13 @@ import {
   customSchemes,
   effectiveScheme,
   listSchemes,
+  resolvedAttribute,
   SCHEMES,
   schemeCss,
 } from "./colorScheme";
 import { deleteScheme, exportIcls, importScheme, parseIcls, SchemeParseError } from "./icls";
 import { DARCULA_ATTRIBUTES } from "./iclsDarcula";
+import { GO_COLOR_ITEMS } from "./goColorScheme";
 import { validateSettings } from "@/features/settings/model/schema";
 import { colorSchemeItems } from "@/workbench/quickSwitch";
 import { useProject } from "./project";
@@ -773,6 +775,128 @@ describe("annotation colour (#6108)", () => {
 });
 
 describe("GoLand editor schemes", () => {
+  it("exports inherited Go font styles on a field with its own foreground", () => {
+    const xml = exportIcls(
+      "dark",
+      {},
+      {
+        "go.plainIdentifier": { italic: true },
+        "go.buildTag": { foreground: "#224466" },
+      },
+    );
+    expect(parseIcls(xml).scheme.attributes["go.buildTag"]).toMatchObject({
+      foreground: "#224466",
+      italic: true,
+    });
+  });
+
+  it("keeps the OpenIDEA Go defaults in a sparse OpenIDEA export", () => {
+    const xml = exportIcls("dark", {}, { "go.buildTag": { foreground: "#224466" } });
+    const { scheme } = parseIcls(xml, "Go copy", "Go");
+    expect(scheme.attributes["go.predefinedFunction"]).toBeUndefined();
+    const { id, customs } = importScheme({}, scheme);
+    expect(resolvedAttribute(id, "go.predefinedFunction", customs).foreground).toBe(
+      resolvedAttribute("dark", "go.predefinedFunction").foreground,
+    );
+  });
+
+  it("round trips a distinct explicit foreground for each of the 65 GoLand colors", () => {
+    const entries = GO_COLOR_ITEMS.map(([key, id], index) => ({
+      key,
+      id: `go.${id}`,
+      color: (0x102030 + index).toString(16),
+    }));
+    const options = entries
+      .map(
+        ({ key, color }) =>
+          `<option name="${key}"><value><option name="FOREGROUND" value="${color}"/></value></option>`,
+      )
+      .join("");
+    const { scheme, skipped } = parseIcls(
+      `<scheme parent_scheme="Islands Dark"><attributes>${options}</attributes></scheme>`,
+    );
+    const { id, customs } = importScheme({}, scheme);
+    const roundTrip = parseIcls(exportIcls(id, customs)).scheme;
+    expect(skipped).toBe(0);
+    expect(entries).toHaveLength(65);
+    for (const { key, id, color } of entries) {
+      expect(scheme.attributes[id]?.foreground, key).toBe(`#${color}`);
+      expect(roundTrip.attributes[id]?.foreground, key).toBe(`#${color}`);
+    }
+  });
+
+  it("imports the resolved colors and effects of a sparse Islands Dark GoLand copy", () => {
+    const { scheme } = parseIcls(fixture("goland-go-copy"));
+    const { id, customs } = importScheme({}, scheme);
+    const attributes = (key: string) => resolvedAttribute(id, `go.${key}`, customs);
+    expect(attributes("commentReference")).toMatchObject({ foreground: "#a1a1a1", italic: false });
+    expect(attributes("tagText")).toMatchObject({ foreground: "#6f737a", italic: false });
+    expect(attributes("fieldCall")).toMatchObject({ foreground: "#bcbec4", italic: false });
+    expect(attributes("colon")).toMatchObject({ foreground: "#bcbec4", background: "#191a1c" });
+    expect(attributes("tagColon")).toMatchObject({ foreground: "#bcbec4", background: "#191a1c" });
+    expect(attributes("invalidEscape")).toMatchObject({
+      foreground: "#cf8e6d",
+      effectColor: "#fa6675",
+      effect: "wave",
+    });
+    expect(attributes("shortReassignment")).toMatchObject({
+      foreground: "#bcbec4",
+      effectColor: "#84868c",
+      effect: "underline",
+    });
+  });
+
+  it("imports GoLand Light's own colors independently of the classic Default scheme", () => {
+    const light = parseIcls('<scheme parent_scheme="Light"/>', "Go copy", "Go").scheme;
+    expect(light.attributes).toMatchObject({
+      "go.functionCall": { foreground: "#36666b" },
+      "go.packageReference": { foreground: "#805900" },
+      "go.commentReference": { foreground: "#525252" },
+      "go.predefinedFunction": { foreground: "#0033b3" },
+    });
+  });
+
+  it("uses the parent style of an explicit Go baseAttributes reference", () => {
+    const { scheme, skipped } = parseIcls(`<scheme parent_scheme="Islands Dark"><attributes>
+      <option name="GO_PACKAGE" baseAttributes="DEFAULT_IDENTIFIER"/>
+    </attributes></scheme>`);
+    expect(skipped).toBe(0);
+    expect(scheme.attributes["go.packageReference"]).toMatchObject({ foreground: "#bcbec4", italic: false });
+  });
+
+  it("clears inherited Go backgrounds when the file specifies only foreground", () => {
+    const { scheme } = parseIcls(`<scheme parent_scheme="Islands Dark"><attributes>
+      <option name="GO_TAG_COLON"><value><option name="FOREGROUND" value="112233"/></value></option>
+    </attributes></scheme>`);
+    const { id, customs } = importScheme({}, scheme);
+    expect(resolvedAttribute(id, "go.colon", customs).background).toBe("#191a1c");
+    expect(resolvedAttribute(id, "go.tagColon", customs)).toMatchObject({ foreground: "#112233" });
+    expect(resolvedAttribute(id, "go.tagColon", customs).background).toBeUndefined();
+    const exported = parseIcls(exportIcls(id, customs)).scheme;
+    const imported = importScheme({}, exported);
+    expect(resolvedAttribute(imported.id, "go.tagColon", imported.customs).background).toBeUndefined();
+  });
+
+  it("distinguishes explicit parent styles from Go colors that inherit shared overrides", () => {
+    const { scheme } = parseIcls(`<scheme parent_scheme="Islands Dark"><attributes>
+      <option name="DEFAULT_CLASS_NAME"><value><option name="FOREGROUND" value="225566"/></value></option>
+      <option name="DEFAULT_INTERFACE_NAME"><value><option name="FOREGROUND" value="334477"/></value></option>
+      <option name="DEFAULT_FUNCTION_CALL"><value><option name="FOREGROUND" value="446688"/></value></option>
+      <option name="GO_TYPE_REFERENCE"><value><option name="FOREGROUND" value="557799"/></value></option>
+    </attributes></scheme>`);
+    const { id, customs } = importScheme({}, scheme);
+    expect(scheme.attributes).toMatchObject({
+      "go.typeDeclaration": { foreground: "#225566" },
+      "go.exportedStruct": { foreground: "#225566" },
+      "go.exportedInterface": { foreground: "#334477" },
+      "go.fieldCall": { foreground: "#446688" },
+      "go.className": { foreground: "#557799" },
+      "go.functionCall": { foreground: "#b09d79" },
+    });
+    expect(scheme.attributes["go.exportedStructReference"]).toBeUndefined();
+    expect(resolvedAttribute(id, "go.exportedStructReference", customs)?.foreground).toBe("#557799");
+  });
+
   it("imports Go-specific foregrounds, font styles and effects", () => {
     const { scheme, skipped } = parseIcls(`<scheme name="Go copy" parent_scheme="Islands Dark">
       <metaInfo><property name="ide">GoLand</property></metaInfo>
@@ -846,14 +970,14 @@ describe("GoLand editor schemes", () => {
     );
     expect(skipped).toBe(0);
     expect(scheme.attributes["go.shortReassignment"]?.foreground).toBe("#ff0000");
-    expect(scheme.attributes["go.identifier"]).toBeUndefined();
+    expect(scheme.attributes["go.identifier"]?.foreground).toBe("#bcbec4");
   });
 
   it("keeps light and non-GoLand imports free of GoLand dark defaults", () => {
     const light = parseIcls(
       '<scheme parent_scheme="Default"><metaInfo><property name="ide">GoLand</property></metaInfo></scheme>',
     ).scheme;
-    expect(light.attributes["go.functionCall"]).toBeUndefined();
+    expect(light.attributes["go.functionCall"]?.foreground).toBe("#000000");
     const generic = parseIcls('<scheme parent_scheme="Islands Dark"/>').scheme;
     expect(generic.attributes).toEqual({});
   });

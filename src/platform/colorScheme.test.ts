@@ -687,6 +687,47 @@ describe("color schemes", () => {
 });
 
 describe("GoLand Go palette", () => {
+  beforeAll(() => _setSchemeSource(readFileSync("src/styles/tokens.css", "utf8")));
+  it("preserves the shared comment font style for Go block comments", () => {
+    expect(resolvedAttribute("light", "go.blockComment").italic).toBe(true);
+  });
+
+  it.each([
+    ["operator", "dot", false],
+    ["operator", "buildOperator", true],
+    ["parentheses", "buildParentheses", true],
+    ["lineComment", "blockComment", false],
+    ["lineComment", "commentReference", false],
+    ["plainIdentifier", "buildTag", true],
+    ["plainIdentifier", "tagKey", true],
+    ["colon", "tagColon", true],
+    ["string", "tagValue", true],
+    ["className", "exportedStructReference", true],
+    ["className", "typeDeclaration", false],
+    ["typeDeclaration", "exportedStruct", false],
+    ["functionCall", "exportedFunctionCall", false],
+    ["functionCall", "localVariableCall", false],
+    ["functionDeclaration", "exportedFunctionDeclaration", false],
+    ["predefined", "predefinedFunction", false],
+    ["predefined", "predefinedType", false],
+    ["parameter", "receiver", false],
+    ["globalVariable", "exportedVariable", false],
+    ["identifier", "scopeVariable", false],
+    ["field", "exportedField", false],
+    ["exportedField", "exportedFieldCall", false],
+  ])("follows the GoLand relationship between %s and %s", (changed, related, inherits) => {
+    const defaults = resolvedAttribute("dark", `go.${related}`);
+    const resolved = resolvedAttribute("custom-go", `go.${related}`, {
+      "custom-go": {
+        name: "Go",
+        parent: "dark",
+        attributes: { [`go.${changed}`]: { foreground: "#123456", bold: true } },
+      },
+    });
+    if (inherits) expect(resolved).toMatchObject({ foreground: "#123456", bold: true });
+    else expect(resolved).toEqual(defaults);
+  });
+
   it("lists the 65 GoLand items in the Go page with independent color tokens", () => {
     const items = ATTRIBUTES.filter((attr) => attr.path[0] === "Go" && !("hidden" in attr && attr.hidden));
     expect(items).toHaveLength(65);
@@ -712,6 +753,22 @@ describe("GoLand Go palette", () => {
       ]),
     );
     expect(items.at(-1)?.name).toBe("Declarations › Functions › Package local function");
+  });
+
+  it("resolves and emits all 65 Go colors from the same scheme", () => {
+    const items = ATTRIBUTES.filter((attr) => attr.language === "Go" && !attr.hidden);
+    const attributes = Object.fromEntries(
+      items.map((attr, i) => [attr.id, { foreground: `#${(0x102030 + i * 0x010203).toString(16)}`, bold: true }]),
+    );
+    const customs = { "custom-go": { name: "Go", parent: "dark" as const, attributes } };
+    const css = schemeCss("custom-go", undefined, null, customs);
+    const goStyles = css.slice(css.indexOf('.cm-editor[data-language="Go"]'));
+    expect(items).toHaveLength(65);
+    for (const attr of items) {
+      const style = attributes[attr.id]!;
+      expect(resolvedAttribute("custom-go", attr.id, customs)).toMatchObject(style);
+      expect(goStyles).toContain(`--syn-${attr.token}: ${style.foreground} !important;`);
+    }
   });
 
   it("keeps Go punctuation and comment overrides scoped to their own styles", () => {
