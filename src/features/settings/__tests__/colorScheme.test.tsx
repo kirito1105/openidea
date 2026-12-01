@@ -59,6 +59,22 @@ beforeEach(() => {
   openSettings("editor.colorScheme");
 });
 
+it("uses the GoLand parent from the Go page for a copy with no Go-specific edits", async () => {
+  schemePage(languagePageId("Go"));
+  mocks.read.mockResolvedValueOnce({
+    status: "ok",
+    data: '<scheme name="Plain Go copy" version="142" parent_scheme="Islands Dark"/>',
+  });
+  await run("import");
+  const id = value("colorScheme") as string;
+  expect(value("customSchemes")).toMatchObject({
+    [id]: {
+      name: "Plain Go copy",
+      attributes: { "go.packageReference": { foreground: "#afbf7e" }, "go.receiver": { foreground: "#4eade5" } },
+    },
+  });
+});
+
 describe("scheme actions", () => {
   beforeEach(() => schemePage("editor.colorScheme"));
   it("imports and selects in global scope, exports and confirms deletion", async () => {
@@ -93,6 +109,28 @@ describe("scheme actions", () => {
     });
     expect(mocks.save).not.toHaveBeenCalled();
     expect(mocks.write).toHaveBeenCalledWith("/chosen/custom-export.icls", expect.any(String));
+  });
+
+  it("selects a GoLand export with its Go language attributes", async () => {
+    mocks.open.mockResolvedValueOnce("/schemes/GoLand-Go.icls");
+    mocks.read.mockResolvedValueOnce({
+      status: "ok",
+      data: `<scheme name="GoLand Go copy" parent_scheme="Islands Dark"><attributes>
+        <option name="GO_METHOD_RECEIVER"><value><option name="FOREGROUND" value="44bb99"/></value></option>
+      </attributes></scheme>`,
+    });
+    await run("import");
+    const id = value("colorScheme") as string;
+    expect(id).toMatch(/^custom-/);
+    expect(value("customSchemes")).toMatchObject({
+      [id]: {
+        name: "GoLand Go copy",
+        attributes: {
+          "go.receiver": { foreground: "#44bb99" },
+          "go.packageReference": { foreground: "#afbf7e" },
+        },
+      },
+    });
   });
 
   it("supports cancel, keep both and overwrite collisions", async () => {

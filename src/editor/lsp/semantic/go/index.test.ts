@@ -97,10 +97,70 @@ describe("Go semantic tokens", () => {
     expect(ranges[0]?.from).toBe(lines[0]!.length + 1 + lines[1]!.indexOf("farm"));
   });
 
-  it("leaves branch labels and missing server tokens to syntax highlighting", () => {
-    expect(
-      semanticRanges(doc, { tokenTypes: ["label"], tokenModifiers: [], data: [0, 0, 4, 0, 0] }, false, "go"),
-    ).toEqual([]);
+  it("colors a method receiver without coloring a nested parameter with the same name", async () => {
+    const support = await loadSupport(findLanguageDescription("Go", "test.go")!);
+    const lines = ["func (r *T) Run(value int) {", "    r.Set(value)", "    func(r *T) { r.Set(value) }(r)", "}"];
+    const data = [
+      0,
+      lines[0]!.indexOf("r "),
+      1,
+      0,
+      1,
+      1,
+      lines[1]!.indexOf("r."),
+      1,
+      0,
+      0,
+      2,
+      lines[2]!.indexOf("r "),
+      1,
+      0,
+      1,
+      2,
+      lines[2]!.indexOf("r."),
+      1,
+      0,
+      0,
+      2,
+      lines[2]!.lastIndexOf("r"),
+      1,
+      0,
+      0,
+    ];
+    const tree = support!.language.parser.parse(lines.join("\n"));
+    const ranges = semanticRanges(
+      Text.of(lines),
+      { tokenTypes: ["parameter"], tokenModifiers: ["definition"], data },
+      false,
+      "go",
+      tree,
+    );
+    expect(ranges.map((range) => range.className.includes("cm-sem-go-receiver"))).toEqual([
+      true,
+      true,
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it("gives GoLand color attributes to shadowing, type declarations and labels", () => {
+    const cases = [
+      ["variable", "shadowing", "shadowing"],
+      ["struct", "declaration", "type-declaration"],
+      ["label", undefined, "label"],
+    ] as const;
+    for (const [type, modifier, role] of cases) {
+      const tokens = {
+        tokenTypes: [type],
+        tokenModifiers: modifier ? [modifier] : [],
+        data: [0, 0, 4, 0, modifier ? 1 : 0],
+      };
+      expect(semanticRanges(doc, tokens, false, "go")[0]?.className).toContain(`cm-sem-go-${role}`);
+    }
+  });
+
+  it("leaves missing server tokens to syntax highlighting", () => {
     expect(semanticRanges(doc, { tokenTypes: [], tokenModifiers: [], data: [] }, true, "go")).toEqual([]);
   });
 });

@@ -854,7 +854,10 @@ const SAMPLES: Record<string, CodeSample> = {
   },
   Go: {
     code: [
-      [["package ", "go.keyword"], ["palette"]],
+      [
+        ["package ", "go.keyword"],
+        ["palette", "go.packageReference"],
+      ],
       [
         ["import ", "go.keyword"],
         ['"fmt"', "go.string"],
@@ -874,27 +877,27 @@ const SAMPLES: Record<string, CodeSample> = {
       ],
       [
         ["type ", "go.keyword"],
-        ["Greeter", "go.className"],
+        ["Greeter", "go.typeDeclaration"],
         [" struct ", "go.keyword"],
         ["{", "go.operator"],
       ],
       [
-        ["    Name", "go.field"],
-        [" string", "go.predefined"],
+        ["    Name", "go.exportedField"],
+        [" string", "go.predefinedType"],
       ],
       [["}", "go.operator"]],
       [
         ["func ", "go.keyword"],
         ["(", "go.operator"],
-        ["g", "go.parameter"],
+        ["g", "go.receiver"],
         [" Greeter", "go.className"],
         [") ", "go.operator"],
-        ["Greet", "go.functionDeclaration"],
+        ["Greet", "go.exportedFunctionDeclaration"],
         ["(", "go.operator"],
         ["count", "go.parameter"],
-        [" int", "go.predefined"],
+        [" int", "go.predefinedType"],
         [") ", "go.operator"],
-        ["string", "go.predefined"],
+        ["string", "go.predefinedType"],
         [" {", "go.operator"],
       ],
       [
@@ -902,15 +905,15 @@ const SAMPLES: Record<string, CodeSample> = {
         [" := ", "go.operator"],
         ["fmt", "go.packageReference"],
         [".", "go.operator"],
-        ["Sprintf", "go.functionCall"],
+        ["Sprintf", "go.exportedFunctionCall"],
         ["(", "go.operator"],
         ['"Hello, %s', "go.string"],
         ["\\n", "go.escape"],
         ['"', "go.string"],
         [", ", "go.operator"],
-        ["g", "go.parameter"],
+        ["g", "go.receiver"],
         [".", "go.operator"],
-        ["Name", "go.field"],
+        ["Name", "go.exportedField"],
         [")", "go.operator"],
       ],
       [
@@ -1852,7 +1855,7 @@ export function ColorSchemePage({
             .split(/[\\/]/)
             .at(-1)
             ?.replace(/\.[^.]+$/, "") || "Imported scheme";
-        const parsed = parseIcls(await readDesktopText(path), fallbackName);
+        const parsed = parseIcls(await readDesktopText(path), fallbackName, scopes[0]);
         let overwrite = false;
         if (schemes.some((s) => s.name === parsed.scheme.name)) {
           const canOverwrite = Object.values(customs).some((s) => s.name === parsed.scheme.name);

@@ -4,6 +4,8 @@ import { syntaxHighlighting } from "@codemirror/language";
 import { commands } from "../src/platform/ipc";
 import { setInvokeRoute } from "../src/platform/tauriCore";
 import { schemeCss } from "../src/platform/colorScheme";
+import { importScheme, parseIcls } from "../src/platform/icls";
+import goLandCopy from "../src/platform/__fixtures__/colorSchemes/goland-go-copy.icls?raw";
 import { openideaHighlightStyle } from "../src/editor/core/cm/highlight";
 import { findLanguageDescription, loadSupport } from "../src/editor/core/cm/languages";
 import { lspDoc } from "../src/editor/lsp/lsp";
@@ -15,14 +17,15 @@ const lines = [
   "var Global = 1",
   "fmt.Println(Global)",
   "func Greet() {}",
-  "func Use(m Manager, id uint32) {",
+  "func (m Manager) Use(id uint32) {",
   "  farm.RegisterGetFarmDataCaller(RoomDBMgr_GetMe().GetFarmData)",
   "  RoomDBMgr_GetMe().GetFarmData()",
   "  fmt.Println(m.farm, id)",
   "  if true { println(id) }",
+  "  localCall()",
   "}",
 ];
-const types = ["variable", "namespace", "function", "method", "property", "type"];
+const types = ["variable", "namespace", "function", "method", "property", "type", "parameter"];
 const token = (row: number, name: string, type: string, modifiers = 0, start = 0) => [
   row,
   lines[row]!.indexOf(name, start),
@@ -42,6 +45,7 @@ commands.lspSemanticTokens = async () => ({
       ...token(1, "Global", "variable", 6),
       ...token(2, "fmt", "namespace"),
       ...token(3, "Greet", "function", 14),
+      ...token(4, "m", "parameter", 4),
       ...token(4, "Manager", "type"),
       ...token(4, "uint32", "type", 16),
       ...token(5, "farm", "namespace"),
@@ -51,9 +55,11 @@ commands.lspSemanticTokens = async () => ({
       ...token(6, "RoomDBMgr_GetMe", "function"),
       ...token(6, "GetFarmData", "method"),
       ...token(7, "Println", "function"),
+      ...token(7, "m", "parameter", 0, lines[7]!.indexOf("(")),
       ...token(7, "farm", "property"),
       ...token(8, "true", "variable", 17),
       ...token(8, "println", "function", 16),
+      ...token(9, "localCall", "function"),
     ],
   },
 });
@@ -71,6 +77,11 @@ style.textContent = schemeCss("dark", {
     "go.literalKeyword": { foreground: "#CC7832" },
   },
 });
+if (new URL(location.href).searchParams.has("import-goland")) {
+  const { scheme } = parseIcls(goLandCopy);
+  const imported = importScheme({}, scheme);
+  style.textContent = schemeCss(imported.id, undefined, undefined, imported.customs);
+}
 document.head.append(style);
 const host = document.createElement("section");
 host.dataset.language = "Go";

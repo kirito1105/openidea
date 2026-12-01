@@ -75,6 +75,65 @@ const ATTRIBUTE_NAMES: Record<string, string> = {
   MARKDOWN_LINK_TEXT: "mdLink",
   REGEXP: "regexp",
 };
+// GoLand uses its own keys even when their fallback is a language default.
+const GO_ATTRIBUTE_NAMES = {
+  GO_KEYWORD: "go.keyword",
+  GO_NUMBER: "go.number",
+  GO_STRING: "go.string",
+  GO_VALID_STRING_ESCAPE: "go.escape",
+  GO_LINE_COMMENT: "go.lineComment",
+  GO_BLOCK_COMMENT: "go.lineComment",
+  GO_COMMENT_KEYWORD: "go.docCommentTag",
+  GO_IDENTIFIER: "go.identifier",
+  GO_LOCAL_VARIABLE: "go.identifier",
+  GO_SHADOWING_VARIABLE: "go.shadowing",
+  GO_FUNCTION_PARAMETER: "go.parameter",
+  GO_METHOD_RECEIVER: "go.receiver",
+  GO_PACKAGE: "go.packageReference",
+  GO_PACKAGE_EXPORTED_VARIABLE: "go.globalVariable",
+  GO_PACKAGE_LOCAL_VARIABLE: "go.globalVariable",
+  GO_PACKAGE_EXPORTED_CONSTANT: "go.constant",
+  GO_PACKAGE_LOCAL_CONSTANT: "go.constant",
+  GO_LOCAL_CONSTANT: "go.constant",
+  GO_STRUCT_EXPORTED_MEMBER: "go.exportedField",
+  GO_STRUCT_LOCAL_MEMBER: "go.field",
+  GO_EXPORTED_FUNCTION: "go.exportedFunctionDeclaration",
+  GO_LOCAL_FUNCTION: "go.functionDeclaration",
+  GO_EXPORTED_FUNCTION_CALL: "go.exportedFunctionCall",
+  GO_LOCAL_FUNCTION_CALL: "go.functionCall",
+  GO_BUILTIN_VARIABLE: "go.predefined",
+  GO_BUILTIN_CONSTANT: "go.predefined",
+  GO_BUILTIN_FUNCTION_CALL: "go.predefinedFunction",
+  GO_BUILTIN_TYPE_REFERENCE: "go.predefinedType",
+  GO_TYPE_SPECIFICATION: "go.typeDeclaration",
+  GO_PACKAGE_EXPORTED_STRUCT: "go.typeDeclaration",
+  GO_PACKAGE_LOCAL_STRUCT: "go.typeDeclaration",
+  GO_PACKAGE_EXPORTED_INTERFACE: "go.typeDeclaration",
+  GO_PACKAGE_LOCAL_INTERFACE: "go.typeDeclaration",
+  GO_TYPE_REFERENCE: "go.className",
+  GO_EXPORTED_STRUCT_REFERENCE: "go.className",
+  GO_LOCAL_STRUCT_REFERENCE: "go.className",
+  GO_EXPORTED_INTERFACE_REFERENCE: "go.className",
+  GO_LOCAL_INTERFACE_REFERENCE: "go.className",
+  GO_LABEL: "go.label",
+  GO_OPERATOR: "go.operator",
+} as const;
+Object.assign(ATTRIBUTE_NAMES, GO_ATTRIBUTE_NAMES);
+
+// GoLand's GoDarcula.xml contributes these colors to Darcula and Islands Dark.
+const GO_DARK_COLORS: Record<string, string> = {
+  "go.packageReference": "#afbf7e",
+  "go.functionCall": "#b09d79",
+  "go.exportedFunctionCall": "#b09d79",
+  "go.className": "#6fafbd",
+  "go.receiver": "#4eade5",
+  "go.shadowing": "#7dbda2",
+  "go.predefined": "#cc7832",
+  "go.predefinedFunction": "#cc7832",
+  "go.predefinedType": "#cc7832",
+  "go.literalKeyword": "#cc7832",
+};
+
 const LANGUAGE_KEYS: Record<string, string> = {
   KEYWORD: "keyword",
   NUMBER: "number",
@@ -323,6 +382,7 @@ const precedence = (name: string) => {
 // JS./TS.INTERFACE or INTERFACE_NAME_ATTRIBUTES outranks it.
 const ALSO_TARGETS: Record<string, readonly string[]> = {
   DEFAULT_INTERFACE_NAME: ["javascript.interface", "java.interface"],
+  GO_BUILTIN_CONSTANT: ["go.literalKeyword"],
 };
 const targets = (name: string): string[] =>
   Object.hasOwn(ATTRIBUTE_NAMES, name)
@@ -385,6 +445,7 @@ const parserDetail = (doc: Document): string => {
 export function parseIcls(
   xml: string,
   fallbackName = "Imported scheme",
+  sourceLanguage?: string,
 ): { scheme: CustomColorScheme; applied: number; skipped: number } {
   const doc = new DOMParser().parseFromString(prepareIclsXml(xml), "application/xml");
   // Some distributors wrap the scheme element (an <application>/<component> export), or leave the name out.
@@ -524,6 +585,32 @@ export function parseIcls(
         : dark
           ? "dark"
           : "light";
+  // GoLand can export a copy without any Go keys or product metadata.
+  const goScheme =
+    sourceLanguage === "Go" ||
+    [...entries.keys()].some((key) => key && Object.hasOwn(GO_ATTRIBUTE_NAMES, key)) ||
+    children(root, "metaInfo").some((meta) =>
+      children(meta, "property").some(
+        (property) => property.getAttribute("name") === "ide" && /^goland$/i.test(property.textContent?.trim() ?? ""),
+      ),
+    );
+  if (goScheme) {
+    // A GoLand field inherits a variable color, and type declarations inherit Class name.
+    const defaults: Record<string, string> = {
+      "go.field": "identifier",
+      "go.exportedField": "globalVariable",
+      "go.exportedFunctionDeclaration": "functionDeclaration",
+      "go.typeDeclaration": "className",
+    };
+    for (const [id, source] of Object.entries(defaults)) {
+      attributes[id] ??= { ...(attributes[source] ?? resolvedAttribute(parent, source)) };
+    }
+    if (/^(?:darcula|islands dark)$/i.test(parentName)) {
+      for (const [id, foreground] of Object.entries(GO_DARK_COLORS)) {
+        if (!winners.has(id)) attributes[id] = { foreground, bold: false, italic: false };
+      }
+    }
+  }
   return { scheme: { name, parent, attributes }, applied, skipped };
 }
 

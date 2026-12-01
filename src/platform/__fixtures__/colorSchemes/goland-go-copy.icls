@@ -1,0 +1,15 @@
+<scheme name="GoLand Go Copy" version="142" parent_scheme="Islands Dark">
+  <attributes>
+    <option name="GO_EXPORTED_FUNCTION_CALL">
+      <value>
+        <option name="FOREGROUND" value="aabbcc" />
+        <option name="FONT_TYPE" value="1" />
+      </value>
+    </option>
+    <option name="GO_PACKAGE">
+      <value>
+        <option name="FOREGROUND" value="22aa44" />
+      </value>
+    </option>
+  </attributes>
+</scheme>

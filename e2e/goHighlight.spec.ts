@@ -34,3 +34,22 @@ test("Go methods and functions use the colors of their call or value role", asyn
     );
   }
 });
+
+test("an imported GoLand scheme colors Go tokens in the editor", async ({ page }) => {
+  await page.goto("/e2e/goHighlight.html?import-goland");
+  const pkg = page.locator(".cm-sem-namespace").filter({ hasText: /^farm$/ });
+  await expect(pkg).toHaveCSS("color", "rgb(34, 170, 68)");
+  const receivers = page.locator(".cm-sem-go-receiver");
+  await expect(receivers).toHaveCount(2);
+  await expect(receivers.first()).toHaveCSS("color", "rgb(78, 173, 229)");
+  await expect(receivers.last()).toHaveCSS("color", "rgb(78, 173, 229)");
+  const methods = page.locator(".cm-sem-function").filter({ hasText: /^GetFarmData$/ });
+  await expect(methods.first()).toHaveCSS("color", "rgb(86, 168, 245)");
+  await expect(methods.last()).toHaveCSS("color", "rgb(170, 187, 204)");
+  await expect(methods.last()).toHaveCSS("font-weight", "700");
+  await expect(page.locator(".cm-sem-function").filter({ hasText: /^localCall$/ })).toHaveCSS(
+    "color",
+    "rgb(176, 157, 121)",
+  );
+  await expect(page.locator(".cm-sem-property")).toHaveCSS("color", "rgb(188, 190, 196)");
+});

@@ -473,6 +473,25 @@ export const ATTRIBUTES: readonly AttributeDef[] = [
       language,
     })),
   ),
+  ...[
+    syn(
+      "go.exportedFunctionDeclaration",
+      "Identifiers › Exported function declaration or value",
+      ["Go"],
+      "go-exported-function",
+      {
+        inherit: "function",
+      },
+    ),
+    syn("go.exportedFunctionCall", "Identifiers › Exported function call", ["Go"], "go-exported-function-call", {
+      inherit: "function-call",
+    }),
+    syn("go.exportedField", "Identifiers › Exported field", ["Go"], "go-exported-field", { inherit: "property" }),
+    syn("go.receiver", "Identifiers › Method receiver", ["Go"], "go-receiver", { inherit: "param" }),
+    syn("go.shadowing", "Identifiers › Shadowing variable", ["Go"], "go-shadowing", { inherit: "variable" }),
+    syn("go.label", "Identifiers › Label", ["Go"], "go-label", { inherit: "variable" }),
+    syn("go.typeDeclaration", "Classes › Type declaration", ["Go"], "go-type-declaration", { inherit: "type" }),
+  ].map((attr) => ({ ...attr, language: "Go" })),
   // WebStorm's JavaScript / TypeScript page: the whole `@Name` of a decorator, and module-level functions.
   { ...syn("javascript.decorator", "Decorator", [JS], "decorator"), language: JS },
   {

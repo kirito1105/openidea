@@ -632,6 +632,8 @@ export const lspTheme = EditorView.theme({
   ".cm-sem-function": semanticStyle("function-call", "function"),
   // Keep role selectors at one class so static/deprecated modifiers can override their styles.
   ".cm-sem-function:where(.cm-sem-declaration, .cm-sem-go-function-value)": semanticStyle("function", "function"),
+  ".cm-sem-go-exported-function": inheritedStyle("go-exported-function", "function"),
+  ".cm-sem-go-exported-function-call": inheritedStyle("go-exported-function-call", "function-call"),
   // Kotlin's top-level function calls; a library's own stay Predefined functions (the rule below).
   ".cm-sem-kotlin-extension-call": inheritedStyle("kotlin-extension-call", "function-call"),
   ".cm-sem-kotlin-package-call": inheritedStyle("kotlin-package-call", "function-call"),
@@ -656,7 +658,12 @@ export const lspTheme = EditorView.theme({
   },
   ".cm-sem-variable": semanticStyle("variable", "variable"),
   ".cm-sem-property": semanticStyle("property", "property"),
+  ".cm-sem-go-exported-field": inheritedStyle("go-exported-field", "property"),
   ".cm-sem-parameter": semanticStyle("param", "variable"),
+  ".cm-sem-go-receiver": inheritedStyle("go-receiver", "param"),
+  ".cm-sem-go-shadowing": inheritedStyle("go-shadowing", "variable"),
+  ".cm-sem-go-label": inheritedStyle("go-label", "variable"),
+  ".cm-sem-go-type-declaration": inheritedStyle("go-type-declaration", "type"),
   ".cm-sem-parameter.cm-sem-unused": { color: "var(--fg-unused, var(--fg-faint))" },
   ".cm-sem-self": semanticStyle("self", "keyword"),
   ".cm-sem-keyword": semanticStyle("keyword", "keyword"),
