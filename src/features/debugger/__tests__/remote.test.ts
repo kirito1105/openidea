@@ -133,6 +133,18 @@ describe("remote attach requests", () => {
     expect(plain).toEqual({ debugServer: "localhost:2345", mode: "remote" });
   });
 
+  it("maps Windows source paths to Linux in the Go Remote client", () => {
+    const l = remoteAttachConfig(
+      configOf(goRemoteType, { host: "build", port: "2350", localRoot: "src", remoteRoot: "/go/src/app" }),
+      "D:/Work/Server",
+    )!;
+    expect(JSON.parse(l.extraJson!)).toEqual({
+      debugServer: "build:2350",
+      mode: "remote",
+      __openideaSourceMap: { local: "D:/Work/Server/src", remote: "/go/src/app" },
+    });
+  });
+
   it("a Python program in a container: the project root maps onto its folder there", () => {
     const target = { name: "app", adapter: "debugpy" as const, hostName: "127.0.0.1", port: 41234, remoteRoot: "/app" };
     expect(isTargetAttach({ ...target, process: 3 })).toBe(true);

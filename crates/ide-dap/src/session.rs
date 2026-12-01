@@ -4,6 +4,7 @@
 use crate::adapter::AdapterSpec;
 use crate::connection::{Connection, DapError, Incoming};
 use crate::kotlin_lsp;
+use crate::source_map::SourceMap;
 use crate::{Breakpoint, BreakpointState, DataBreakpoint, DebugManager, FunctionBreakpoint, SessionOwner};
 use ide_core::event::DebugEvent;
 #[cfg(unix)]
@@ -90,6 +91,7 @@ pub(crate) struct Session {
     pub breakpoint_ids: Mutex<HashMap<i64, (PathBuf, usize)>>,
     /// Resolved path → the path as the IDE knows it, for adapters given resolved paths.
     resolved_paths: Mutex<HashMap<PathBuf, PathBuf>>,
+    pub(crate) source_map: Option<SourceMap>,
     progress: Mutex<HashMap<String, TaskId>>,
     /// Relay between a Kotlin adapter and its JVM. Dropping it closes both sockets.
     pub jdwp_link: parking_lot::Mutex<Option<ide_jdwp::JdwpLink>>,
@@ -351,6 +353,7 @@ impl Session {
             pending_restore: Mutex::default(),
             breakpoint_ids: Mutex::new(HashMap::new()),
             resolved_paths: Mutex::new(HashMap::new()),
+            source_map: None,
             progress: Mutex::new(HashMap::new()),
             jdwp_link: parking_lot::Mutex::new(None),
             launch_type: std::sync::OnceLock::new(),
@@ -405,6 +408,9 @@ impl Session {
 
     /// `path` as sent to the adapter (resolved for [`RESOLVES_PATHS`] adapters).
     pub fn adapter_path(&self, path: &Path) -> PathBuf {
+        if let Some(remote) = self.source_map.as_ref().and_then(|map| map.to_remote(path)) {
+            return remote;
+        }
         if let Some(path) = self.kotlin_mirror.lock().as_ref().and_then(|m| m.adapter_path(path)) {
             return path;
         }
@@ -427,6 +433,9 @@ impl Session {
 
     /// A path from the adapter as the IDE knows it (undoes [`Session::adapter_path`]).
     pub fn client_path(&self, path: &str) -> Option<PathBuf> {
+        if let Some(local) = self.source_map.as_ref().and_then(|map| map.to_local(path)) {
+            return Some(local);
+        }
         if self.adapter == kotlin_lsp::ADAPTER
             && let Some(path) = kotlin_lsp::source_path(path)
         {
@@ -536,7 +545,8 @@ impl Session {
             .iter()
             .map(|&i| {
                 let b = &list[i];
-                let mut v = json!({ "name": b.name });
+                let mapped = self.source_map.as_ref().and_then(|map| map.to_remote_location(&b.name));
+                let mut v = json!({ "name": mapped.as_deref().unwrap_or(&b.name) });
                 with_conditions(&mut v, b.condition.as_deref(), b.hit_condition.as_deref());
                 v
             })

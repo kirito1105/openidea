@@ -24,6 +24,7 @@ pub mod kotlin_lsp;
 mod memory;
 pub mod native;
 mod session;
+mod source_map;
 mod stream_trace;
 mod swiftpm;
 pub mod unity;
@@ -1278,6 +1279,7 @@ impl DebugManager {
         if request != "launch" && request != "attach" {
             return Err(IdeError::invalid(format!("request must be `launch` or `attach`, got `{request}`")));
         }
+        let source_map = source_map::SourceMap::take_from(&mut arguments)?;
         if cancel.is_cancelled() {
             return Err(IdeError::cancelled());
         }
@@ -1302,6 +1304,7 @@ impl DebugManager {
             .then(|| io.child.as_ref().and_then(tokio::process::Child::id))
             .flatten();
         let mut session = Session::new(id, owner, name, adapter_name, parent, request, conn, spec, io.port, io.child);
+        session.source_map = source_map;
         session.exception_classes = exception_classes;
         session.notebook_cells = notebook_cells;
         session.run = take_run_link(&mut arguments);

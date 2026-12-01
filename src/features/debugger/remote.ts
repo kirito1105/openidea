@@ -373,8 +373,12 @@ export const isRemoteConfig = (c: Pick<RunConfig, "kind">) => REMOTE_TYPES.some(
 // ---------------------------------------------------------------------------
 // Attach / listen requests
 
+function isWindowsAbsolute(p: string) {
+  return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("\\\\") || p.startsWith("//");
+}
+
 function isAbsolute(p: string) {
-  return p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p);
+  return p.startsWith("/") || isWindowsAbsolute(p);
 }
 
 function join(base: string, p: string) {
@@ -509,12 +513,19 @@ export function remoteAttachConfig(rc: RunConfig, root: string): LaunchConfig | 
   const map = rootMapping(p, root);
   const skip = workflowSettings().debugger.skipLibraryCode;
   switch (rc.kind) {
-    case GO_REMOTE:
+    case GO_REMOTE: {
+      // Delve lowercases the suffix when replacing a Windows path prefix.
+      const sourcePaths =
+        map &&
+        (isWindowsAbsolute(map.local) && !isWindowsAbsolute(map.remote)
+          ? { __openideaSourceMap: map }
+          : { substitutePath: [{ from: map.local, to: map.remote }] });
       return requestBase(rc, "delve", root, "attach", {
         debugServer: serverAddress(host, portOf(p, 2345)),
         mode: "remote",
-        ...(map ? { substitutePath: [{ from: map.local, to: map.remote }] } : {}),
+        ...sourcePaths,
       });
+    }
     case PYTHON_REMOTE:
       return debugpyAttach(rc.name, root, host, portOf(p, 5678), map);
     case PYTHON_DEBUG_SERVER:

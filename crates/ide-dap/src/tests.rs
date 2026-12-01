@@ -1973,6 +1973,55 @@ fn requests(h: &Harness, command: &str) -> Vec<Value> {
         .collect()
 }
 
+#[tokio::test]
+async fn go_remote_source_mapping_preserves_case_in_breakpoints_and_stack_frames() {
+    let remote = "/home/user/server/src/UGC/prop.operaD_goldencover.go";
+    let local = "D:/Work/Server/src/UGC/prop.operaD_goldencover.go";
+    let h = harness(Script { source_path: Some(remote.into()), ..Script::default() });
+    let path = PathBuf::from(r"d:\work\server\src\UGC\prop.operaD_goldencover.go");
+    h.manager.set_breakpoints(&h.owner.key, path.clone(), vec![bp(123)]).await.unwrap();
+    let mut cfg = config();
+    cfg.adapter = "delve".into();
+    cfg.request = "attach".into();
+    cfg.extra_json = Some(
+        json!({
+            "debugServer": "build:2350",
+            "mode": "remote",
+            "__openideaSourceMap": {"local": "D:/Work/Server/", "remote": "/home/user/server/"},
+        })
+        .to_string(),
+    );
+    let id = h.start(cfg).await.unwrap();
+    assert_eq!(h.request("setBreakpoints")["arguments"]["source"]["path"], remote);
+    assert_eq!(h.request("setBreakpoints")["arguments"]["breakpoints"][0]["line"], 124);
+    let attach = h.request("attach");
+    assert!(attach["arguments"].get("__openideaSourceMap").is_none());
+    assert!(attach["arguments"].get("substitutePath").is_none());
+    let frames = h.manager.stack_trace(id, 1).await.unwrap();
+    assert_eq!(frames[0].path.as_deref(), Some(Path::new(local)));
+    assert_eq!(frames[1].path.as_deref(), Some(Path::new("/usr/lib/x.py")));
+
+    let updated = h.manager.set_breakpoints(&h.owner.key, path, vec![bp(124)]).await.unwrap();
+    assert!(updated[0].verified);
+    assert_eq!(requests(&h, "setBreakpoints").last().unwrap()["source"]["path"], remote);
+
+    let sibling = "D:/Work/ServerBackup/src/Other.go";
+    h.manager.set_breakpoints(&h.owner.key, sibling.into(), vec![bp(0)]).await.unwrap();
+    assert_eq!(requests(&h, "setBreakpoints").last().unwrap()["source"]["path"], sibling);
+
+    h.manager
+        .set_function_breakpoints(
+            &h.owner.key,
+            vec![function_bp(&format!("{local}:124"), true), function_bp("main.main", true)],
+        )
+        .await
+        .unwrap();
+    let functions = h.request("setFunctionBreakpoints");
+    assert_eq!(functions["arguments"]["breakpoints"][0]["name"], format!("{remote}:124"));
+    assert_eq!(functions["arguments"]["breakpoints"][1]["name"], "main.main");
+    h.manager.stop(id).await.unwrap();
+}
+
 fn function_bp(name: &str, enabled: bool) -> FunctionBreakpoint {
     FunctionBreakpoint { name: name.into(), condition: None, hit_condition: None, enabled }
 }
