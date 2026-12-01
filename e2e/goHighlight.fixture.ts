@@ -25,6 +25,12 @@ const lines = [
   "  localCall()",
   "}",
   'type Demo struct { Field string `json:"field"` }',
+  "func useConstant(kind int) {",
+  "  const LocalLimit = 2",
+  "  switch kind {",
+  "  case cmdmsg.ModType_Space:",
+  "  }",
+  "}",
 ];
 const types = ["variable", "namespace", "function", "method", "property", "type", "parameter"];
 const token = (row: number, name: string, type: string, modifiers = 0, start = 0) => [
@@ -61,6 +67,9 @@ commands.lspSemanticTokens = async () => ({
       ...token(8, "true", "variable", 17),
       ...token(8, "println", "function", 16),
       ...token(9, "localCall", "function"),
+      ...token(13, "LocalLimit", "variable", 5),
+      ...token(15, "cmdmsg", "namespace"),
+      ...token(15, "ModType_Space", "variable", 1),
     ],
   },
 });

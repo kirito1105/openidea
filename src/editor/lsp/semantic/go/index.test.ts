@@ -6,7 +6,7 @@ import { semanticRanges } from "../index";
 const doc = Text.of(["name"]);
 describe("Go semantic tokens", () => {
   it.each([
-    [["readonly"], ["cm-sem-constant"]],
+    [["readonly"], ["cm-sem-constant", "cm-sem-go-local-constant"]],
     [["static"], ["cm-sem-global", "cm-sem-static"]],
     [
       ["readonly", "static"],
@@ -32,7 +32,7 @@ describe("Go semantic tokens", () => {
 
   it("keeps local constants out of rainbow coloring and scopes readonly to Go", () => {
     const tokens = { tokenTypes: ["variable"], tokenModifiers: ["readonly"], data: [0, 0, 4, 0, 1] };
-    expect(semanticRanges(doc, tokens, true, "go")[0]?.className).toBe("cm-sem-constant");
+    expect(semanticRanges(doc, tokens, true, "go")[0]?.className).toBe("cm-sem-constant cm-sem-go-local-constant");
     expect(semanticRanges(doc, tokens, false, "typescript")).toEqual([]);
     expect(semanticRanges(doc, { ...tokens, data: [0, 0, 4, 0, 0] }, true, "go")[0]?.className).toContain(
       "cm-sem-rainbow-",
@@ -256,6 +256,18 @@ describe("Go semantic tokens", () => {
 
   it("leaves missing server tokens to syntax highlighting", () => {
     expect(semanticRanges(doc, { tokenTypes: [], tokenModifiers: [], data: [] }, true, "go")).toEqual([]);
+  });
+
+  it("uses the matching constant color for declarations while the server is unavailable", async () => {
+    const support = await loadSupport(findLanguageDescription("Go", "test.go")!);
+    const doc = Text.of(["const Exported = 1", "const internal = 2", "func f() { const local = 3 }"]);
+    const tokens = { tokenTypes: [], tokenModifiers: [], data: [] };
+    const ranges = semanticRanges(doc, tokens, false, "go", support!.language.parser.parse(doc.toString()));
+    expect(ranges.filter(({ source }) => source === "fallback").map(({ className }) => className)).toEqual([
+      "cm-sem-go-exported-constant",
+      "cm-sem-go-package-constant",
+      "cm-sem-go-local-constant",
+    ]);
   });
 
   it("marks a plain identifier as fallback syntax only while it is outside a call", async () => {

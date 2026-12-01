@@ -2,12 +2,23 @@ import { expect, test } from "@playwright/test";
 
 test("gopls constants and globals use the Go scheme attributes", async ({ page }) => {
   await page.goto("/e2e/goHighlight.html");
-  const constant = page.locator(".cm-sem-constant").filter({ hasText: /^Limit$/ });
-  await expect(constant).toHaveText("Limit");
+  const constant = page.locator(".cm-sem-constant").filter({ hasText: /^LocalLimit$/ });
+  await expect(constant).toHaveText("LocalLimit");
   await expect(constant).toHaveCSS("color", "rgb(34, 68, 102)");
   await expect(page.locator(".cm-sem-global")).toHaveText("Global");
   await expect(page.locator(".cm-sem-global")).toHaveCSS("color", "rgb(51, 85, 119)");
   await expect(page.locator(".cm-sem-namespace").filter({ hasText: /^fmt$/ })).toHaveText("fmt");
+});
+
+test("a qualified Go constant uses the exported constant style in a switch case", async ({ page }) => {
+  await page.goto("/e2e/goHighlight.html");
+  await expect(page.locator(".cm-sem-namespace").filter({ hasText: /^cmdmsg$/ })).toHaveCSS(
+    "color",
+    "rgb(175, 191, 126)",
+  );
+  const exported = page.locator(".cm-sem-go-exported-constant").filter({ hasText: /^ModType_Space$/ });
+  await expect(exported).toHaveCSS("color", "rgb(199, 125, 187)");
+  await expect(exported).toHaveCSS("font-style", "italic");
 });
 
 test("Go methods and functions use the colors of their call or value role", async ({ page }) => {

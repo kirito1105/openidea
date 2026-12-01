@@ -172,7 +172,7 @@ export const GO_COLOR_ITEMS = [
     "go-package-constant",
     "constant",
   ],
-  ["GO_LOCAL_CONSTANT", "constant", "Declarations › Constants › Local constant", "constant"],
+  ["GO_LOCAL_CONSTANT", "constant", "Declarations › Constants › Local constant", "go-local-constant", "constant"],
   ["GO_BUILTIN_VARIABLE", "predefined", "Declarations › Variables › Builtin variable", "builtin"],
   [
     "GO_PACKAGE_EXPORTED_VARIABLE",

@@ -86,7 +86,8 @@ describe("color schemes", () => {
     expect(css).toContain('.cm-editor[data-language="Go"]');
     // A Go code block in a Markdown editor (#3808).
     expect(css).toContain('.cm-editor [data-language="Go"]');
-    expect(css).toContain("--syn-constant: #224466 !important");
+    expect(css).toContain("--syn-go-local-constant: #224466 !important");
+    expect(css).not.toContain("--syn-constant: #224466 !important");
   });
 
   it("offers a JavaScript and TypeScript page whose Decorator leaves other languages' Metadata alone (#4059)", () => {

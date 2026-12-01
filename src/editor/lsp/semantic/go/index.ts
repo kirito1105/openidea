@@ -106,6 +106,11 @@ function packageConstantReferences(tree: Tree, doc: Text): Map<string, string> {
   return kinds;
 }
 
+function constantRole(atPackage: boolean, exported: boolean): string {
+  if (!atPackage) return "local-constant";
+  return exported ? "exported-constant" : "package-constant";
+}
+
 function goVariableRole(
   name: SyntaxNode | undefined,
   doc: Text,
@@ -121,8 +126,7 @@ function goVariableRole(
       : undefined;
   }
   if (modifiers.includes("readonly")) {
-    if (atPackage || name?.name === "FieldName") return exported ? "exported-constant" : "package-constant";
-    return undefined;
+    return constantRole(atPackage || name?.name === "FieldName", exported);
   }
   if (callable)
     return atPackage ? (exported ? "exported-variable-call" : "package-variable-call") : "local-variable-call";
@@ -145,12 +149,15 @@ function goVariableRole(
 const goSemantics: LanguageSemantics = {
   symbolKinds: packageConstantReferences,
   syntaxRanges: goSyntaxRanges,
-  fallbackRanges(tree) {
+  fallbackRanges(tree, doc) {
     const ranges: SemanticRange[] = [];
     tree.iterate({
       enter({ name, from, to, node }) {
         if (name === "DefName" && node.parent?.name === "PackageClause") {
           ranges.push({ from, to, className: "cm-sem-namespace", source: "fallback" });
+        } else if (name === "DefName" && node.parent?.name === "ConstSpec") {
+          const role = constantRole(packageDeclaration(node), /^\p{Lu}/u.test(doc.sliceString(from, from + 2)));
+          ranges.push({ from, to, className: `cm-sem-go-${role}`, source: "fallback" });
         } else if (name === "LabelName") {
           ranges.push({ from, to, className: "cm-sem-go-label", source: "fallback" });
         } else if (name === "VariableName" && !isCallTarget(node)) {
