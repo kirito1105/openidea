@@ -16,7 +16,7 @@ const CLI_FLAG: &str = "--cli";
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Runs as the `openidea` command when started with [`CLI_FLAG`]; returns the exit code.
-pub fn run(identifier: &str) -> Option<i32> {
+pub fn run(identifier: &str, package: &tauri::PackageInfo) -> Option<i32> {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() != Some(CLI_FLAG) {
         return None;
@@ -24,7 +24,7 @@ pub fn run(identifier: &str) -> Option<i32> {
     let args: Vec<String> = args.collect();
     #[cfg(windows)]
     ide_cli::attach_console();
-    Some(match client(identifier, &args) {
+    Some(match client(identifier, package, &args) {
         Ok(()) => 0,
         Err(message) => {
             eprintln!("openidea: {message}");
@@ -33,7 +33,7 @@ pub fn run(identifier: &str) -> Option<i32> {
     })
 }
 
-fn client(identifier: &str, args: &[String]) -> Result<(), String> {
+fn client(identifier: &str, package: &tauri::PackageInfo, args: &[String]) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| format!("no working directory: {e}"))?;
     let command = args::parse(args, &cwd)?;
     let diff = matches!(command, Command::Diff(_));
@@ -43,7 +43,7 @@ fn client(identifier: &str, args: &[String]) -> Result<(), String> {
             return Ok(());
         }
         Command::Version => {
-            println!("OpenIDEA {}", env!("CARGO_PKG_VERSION"));
+            println!("{} {}", package.name, package.version);
             return Ok(());
         }
         Command::Open(targets) | Command::Diff(targets) => targets,

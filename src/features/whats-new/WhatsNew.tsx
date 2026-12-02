@@ -8,6 +8,7 @@ import { DEFAULT_LOCALE, useI18n, useT } from "@/platform/i18n";
 import { call, commands } from "@/platform/ipc";
 import { openExternalUrl } from "@/platform/openUrl";
 import { useProject } from "@/platform/project";
+import { usesIntranetUpdates } from "@/platform/intranetUpdates";
 import { updateSource } from "@/platform/updateSource";
 import { Checkbox, selectableText } from "@/ui";
 import type { EditorInput } from "@/workbench/contributions";
@@ -77,13 +78,15 @@ export function WhatsNewPage({ input }: { input: EditorInput }) {
           ) : (
             <div className={styles.empty}>
               <div className={selectableText}>{t("app.whatsNew.noNotes")}</div>
-              <button
-                type="button"
-                className={styles.link}
-                onClick={() => void openExternalUrl(releasePage(version)).catch(() => {})}
-              >
-                {t("app.whatsNew.openReleases")}
-              </button>
+              {!usesIntranetUpdates() && (
+                <button
+                  type="button"
+                  className={styles.link}
+                  onClick={() => void openExternalUrl(releasePage(version)).catch(() => {})}
+                >
+                  {t("app.whatsNew.openReleases")}
+                </button>
+              )}
             </div>
           )}
         </div>

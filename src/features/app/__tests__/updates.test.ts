@@ -211,6 +211,21 @@ describe("Install and Restart", () => {
   });
 
   it.each([
+    ["unavailable", ["Retry"]],
+    ["cancelled", []],
+  ] as const)("offers only the intranet source after %s", async (kind, labels) => {
+    vi.stubGlobal("__OPENIDEA_INTRANET_UPDATES__", true);
+    try {
+      const attempt = installUpdate("1.0.1", "cnb");
+      install.resolve({ status: "error", error: { kind, message: kind } });
+      await attempt;
+      expect((notes.at(-1)?.actions ?? []).map((action) => action.label)).toEqual(labels);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
     ["a failed", "unavailable", "github", "CNB", "cnb"],
     ["a failed", "unavailable", "cnb", "GitHub", "github"],
     ["a cancelled (likely slow)", "cancelled", "cnb", "GitHub", "github"],
@@ -372,6 +387,19 @@ describe("Check for Updates", () => {
     await notifyUpdate({ version: "0.1.22", currentVersion: "0.1.21", notes: null, date: null });
     expect(appUpdateAnnouncement).toHaveBeenCalledWith("0.1.22", true);
     expect(notes.at(-1)?.title).toBe("OpenIDEA 0.1.22 is available");
+  });
+
+  it("omits endpoint override instructions when an intranet installation has no supported channel", async () => {
+    vi.stubGlobal("__OPENIDEA_INTRANET_UPDATES__", true);
+    try {
+      const done = checkForUpdates();
+      check.resolve(ok({ enabled: false, update: null }));
+      await done;
+      expect(notes.at(-1)?.title).toBe("Automatic updates are not configured");
+      expect(notes.at(-1)?.body).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("suppresses an already announced automatic version but still answers a manual check", async () => {

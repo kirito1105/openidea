@@ -109,7 +109,7 @@ pub fn run() {
         std::process::exit(run_headless_scheduler(&context.config().identifier));
     }
     // The `openidea` command: answer and exit, no UI.
-    if let Some(code) = cli::run(&context.config().identifier) {
+    if let Some(code) = cli::run(&context.config().identifier, context.package_info()) {
         std::process::exit(code);
     }
     // Before the first window: one taskbar identity for every launch path.
@@ -143,6 +143,16 @@ pub fn run() {
     // Single instance first: a second launch focuses this one and opens its path argument.
     // Debug builds have a separate identifier per worktree.
     let app = app.plugin(tauri_plugin_single_instance::init(windows::on_second_instance));
+    // Every window, including standalone Settings, needs the update channel before its UI registers.
+    let app = if context.config().plugins.0.contains_key(updates::INTRANET_PLUGIN) {
+        app.plugin(
+            tauri::plugin::Builder::<_, serde_json::Value>::new(updates::INTRANET_PLUGIN)
+                .js_init_script("Object.defineProperty(window, '__OPENIDEA_INTRANET_UPDATES__', { value: true });")
+                .build(),
+        )
+    } else {
+        app
+    };
     // Install before window-state restores maximized geometry during window creation.
     #[cfg(windows)]
     let app = app.plugin(window_work_area::init());

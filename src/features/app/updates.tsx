@@ -22,6 +22,7 @@ import {
 } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import { recordInstalledUpdate } from "@/platform/releaseNotes";
+import { usesIntranetUpdates } from "@/platform/intranetUpdates";
 import { updateSource } from "@/platform/updateSource";
 import { notifications } from "@/workbench/contributions";
 import { upsertTask } from "@/workbench/tasks";
@@ -93,7 +94,7 @@ async function runCheck() {
       notifications().notify({
         level: "info",
         title: t("app.update.disabled"),
-        body: t("app.update.disabledBody"),
+        body: usesIntranetUpdates() ? undefined : t("app.update.disabledBody"),
         key: UPDATE_KEY,
         userInitiated: true,
       });
@@ -236,12 +237,13 @@ async function runInstall(version: string, source: UpdateSource, notes: string |
     await call(commands.appInstallUpdate(source, request, channel));
   } catch (e) {
     undoRecord();
+    const alternatives = usesIntranetUpdates() ? [] : [otherSourceAction(version, source, notes)];
     if (isCancelled(e)) {
       notifications().notify({
         level: "info",
         title: t("app.update.cancelled"),
         key: UPDATE_KEY,
-        actions: [otherSourceAction(version, source, notes)],
+        actions: alternatives,
         userInitiated: true,
       });
     } else {
@@ -252,7 +254,7 @@ async function runInstall(version: string, source: UpdateSource, notes: string |
         key: UPDATE_KEY,
         actions: [
           { label: t("app.update.retry"), run: () => void installUpdate(version, source, notes) },
-          otherSourceAction(version, source, notes),
+          ...alternatives,
         ],
         userInitiated: true,
       });

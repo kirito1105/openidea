@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::ipc::Channel;
+use tauri::utils::config::{BundleType, PluginConfig};
 use tauri::{AppHandle, State, WebviewWindow, Window};
 
 /// Opens `path` in a new window (`new_window`) or tells the caller to open it
@@ -601,7 +602,7 @@ pub struct BuildInfo {
 #[specta::specta]
 pub fn app_build_info(app: AppHandle) -> BuildInfo {
     BuildInfo {
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: app.package_info().version.to_string(),
         build: option_env!("OPENIDEA_BUILD").unwrap_or("dev").into(),
         profile: if cfg!(debug_assertions) { "debug" } else { "release" }.into(),
         os: std::env::consts::OS.into(),
@@ -618,24 +619,66 @@ pub(crate) fn update_endpoint_env() -> Option<String> {
     std::env::var("OPENIDEA_UPDATE_ENDPOINT").ok().filter(|s| !s.trim().is_empty())
 }
 
-/// Whether an update endpoint is configured: `plugins.updater.endpoints` in
-/// tauri.conf.json, or the `OPENIDEA_UPDATE_ENDPOINT` environment variable. Empty by
-/// default, and "Check for Updates…" is hidden then.
+/// Whether this installation has an update endpoint. Also controls the menu and automatic checks.
 pub fn updates_configured<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
-    !config_endpoints(app).is_empty() || update_endpoint_env().is_some()
+    let plugins = &app.config().plugins;
+    if let Some(intranet) = plugins.0.get(crate::updates::INTRANET_PLUGIN) {
+        return intranet_manifest(intranet, update_target()).is_some();
+    }
+    !config_endpoints(plugins).is_empty() || update_endpoint_env().is_some()
 }
 
 const CNB_ENDPOINT: &str = "https://cnb.cool/l0ng-ai/openidea/-/releases/latest/download/latest.json";
 
-fn config_endpoints<R: tauri::Runtime>(app: &AppHandle<R>) -> Vec<String> {
-    app.config()
-        .plugins
+fn update_target() -> (&'static str, &'static str, Option<BundleType>) {
+    (std::env::consts::OS, std::env::consts::ARCH, tauri::utils::platform::bundle_type())
+}
+
+fn config_endpoints(plugins: &PluginConfig) -> Vec<String> {
+    plugins
         .0
         .get("updater")
         .and_then(|u| u.get("endpoints"))
         .and_then(|e| e.as_array())
         .map(|e| e.iter().filter_map(|u| u.as_str().map(String::from)).collect())
         .unwrap_or_default()
+}
+
+fn manifest_endpoints(
+    plugins: &PluginConfig,
+    endpoint_override: Option<String>,
+    channel: UpdateChannel,
+    source: UpdateSource,
+    version: &str,
+    target: (&str, &str, Option<BundleType>),
+) -> Vec<String> {
+    // The intranet edition always uses its embedded channel, even when this bundle has no update.
+    if let Some(intranet) = plugins.0.get(crate::updates::INTRANET_PLUGIN) {
+        return intranet_manifest(intranet, target).into_iter().collect();
+    }
+    if let Some(endpoint) = endpoint_override {
+        return vec![endpoint];
+    }
+    source_endpoints(config_endpoints(plugins), channel, source, version)
+}
+
+/// Each Windows installer has its own channel directory beneath the deployment's URL prefix.
+fn intranet_manifest(config: &serde_json::Value, target: (&str, &str, Option<BundleType>)) -> Option<String> {
+    let (os, arch, bundle) = target;
+    let installer = match bundle? {
+        BundleType::Msi => "msi",
+        BundleType::Nsis => "nsis",
+        _ => return None,
+    };
+    if os != "windows" || !matches!(arch, "x86_64" | "aarch64") {
+        return None;
+    }
+    let mut url = tauri::Url::parse(config.get("baseUrl")?.as_str()?).ok()?;
+    if url.scheme() != "https" || url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    url.path_segments_mut().ok()?.pop_if_empty().extend(["dev", &format!("windows-{arch}"), installer, "latest.json"]);
+    Some(url.into())
 }
 
 /// The Stable channel's GitHub manifest, `plugins.updater.endpoints` of a stable build.
@@ -671,19 +714,17 @@ fn source_endpoints(official: Vec<String>, channel: UpdateChannel, source: Updat
     }
 }
 
-/// `OPENIDEA_UPDATE_ENDPOINT` when set, which overrides both channels; else the endpoints of
-/// the configured channel and `source`.
+/// The intranet manifest or the selected public endpoints, with the environment override for public builds.
 fn update_endpoints(app: &AppHandle, source: UpdateSource) -> Vec<String> {
     use tauri::Manager;
-    match update_endpoint_env() {
-        Some(url) => vec![url],
-        None => source_endpoints(
-            config_endpoints(app),
-            crate::updates::configured_channel(&app.state::<AppState>()),
-            source,
-            env!("CARGO_PKG_VERSION"),
-        ),
-    }
+    manifest_endpoints(
+        &app.config().plugins,
+        update_endpoint_env(),
+        crate::updates::configured_channel(&app.state::<AppState>()),
+        source,
+        &app.package_info().version.to_string(),
+        update_target(),
+    )
 }
 
 /// Bounds connection establishment (TCP and TLS) for the updater. reqwest divides this
@@ -700,10 +741,11 @@ fn configure_updater_client(
 
 pub(crate) fn updater(app: &AppHandle, source: UpdateSource) -> IdeResult<Option<tauri_plugin_updater::Updater>> {
     use tauri_plugin_updater::UpdaterExt;
-    if !updates_configured(app) {
+    let endpoints = update_endpoints(app, source);
+    if endpoints.is_empty() {
         return Ok(None);
     }
-    let endpoints = update_endpoints(app, source)
+    let endpoints = endpoints
         .iter()
         .map(|u| u.parse().map_err(|e| IdeError::invalid(format!("update endpoint {u}: {e}"))))
         .collect::<IdeResult<Vec<_>>>()?;
@@ -1083,6 +1125,93 @@ mod tests {
                     assert!(source_endpoints(Vec::new(), channel, source, version).is_empty());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn intranet_updates_follow_the_installed_architecture_and_bundle() {
+        let plugins = serde_json::from_value(serde_json::json!({
+            "intranetUpdates": { "baseUrl": "https://downloads.corp/team/" },
+            "updater": { "endpoints": ["https://downloads.corp/bootstrap.json"] }
+        }))
+        .unwrap();
+        for source in [UpdateSource::Cnb, UpdateSource::Github] {
+            for arch in ["x86_64", "aarch64"] {
+                for bundle in [BundleType::Msi, BundleType::Nsis] {
+                    let expected = format!("https://downloads.corp/team/dev/windows-{arch}/{bundle}/latest.json");
+                    assert_eq!(
+                        manifest_endpoints(
+                            &plugins,
+                            None,
+                            UpdateChannel::Stable,
+                            source,
+                            "1.0.1",
+                            ("windows", arch, Some(bundle)),
+                        ),
+                        [expected]
+                    );
+                }
+            }
+        }
+        for target in [
+            ("windows", "x86_64", None),
+            ("macos", "aarch64", Some(BundleType::App)),
+            ("windows", "x86", Some(BundleType::Msi)),
+        ] {
+            assert!(
+                manifest_endpoints(&plugins, None, UpdateChannel::Stable, UpdateSource::Cnb, "1.0.1", target)
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn only_public_builds_accept_the_environment_endpoint() {
+        let public = serde_json::json!({ "updater": { "endpoints": ["https://upstream.example/latest.json"] } });
+        let mut intranet = public.clone();
+        intranet["intranetUpdates"] = serde_json::json!({ "baseUrl": "https://downloads.corp" });
+        let endpoint = "https://override.example/latest.json";
+        let resolve = |config, channel, bundle| {
+            manifest_endpoints(
+                &serde_json::from_value(config).unwrap(),
+                Some(endpoint.into()),
+                channel,
+                UpdateSource::Cnb,
+                "1.0.1",
+                ("windows", "x86_64", bundle),
+            )
+        };
+        for channel in [UpdateChannel::Stable, UpdateChannel::Nightly] {
+            assert_eq!(resolve(public.clone(), channel, Some(BundleType::Msi)), [endpoint]);
+            assert_eq!(
+                resolve(intranet.clone(), channel, Some(BundleType::Msi)),
+                ["https://downloads.corp/dev/windows-x86_64/msi/latest.json"]
+            );
+            assert!(resolve(intranet.clone(), channel, None).is_empty());
+        }
+        intranet["intranetUpdates"] = serde_json::json!({});
+        assert!(resolve(intranet, UpdateChannel::Stable, Some(BundleType::Msi)).is_empty());
+    }
+
+    #[test]
+    fn invalid_intranet_configuration_never_uses_the_public_sources() {
+        for config in [serde_json::json!({}), serde_json::json!({ "baseUrl": "invalid" })] {
+            let plugins = serde_json::from_value(serde_json::json!({
+                "intranetUpdates": config,
+                "updater": { "endpoints": ["https://example.com/latest.json"] }
+            }))
+            .unwrap();
+            assert!(
+                manifest_endpoints(
+                    &plugins,
+                    None,
+                    UpdateChannel::Stable,
+                    UpdateSource::Github,
+                    "1.2.3",
+                    ("windows", "x86_64", Some(BundleType::Nsis))
+                )
+                .is_empty()
+            );
         }
     }
 

@@ -185,4 +185,15 @@ describe("the page", () => {
     await waitFor(() => expect(screen.getByText("There are no release notes for this version.")).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Open Release Page" })).toBeInTheDocument();
   });
+
+  it("keeps an intranet build on its own channel when the manifest has no notes", async () => {
+    vi.stubGlobal("__OPENIDEA_INTRANET_UPDATES__", true);
+    try {
+      render(<WhatsNewPage input={input(null)} />);
+      await screen.findByText("There are no release notes for this version.");
+      expect(screen.queryByRole("button", { name: "Open Release Page" })).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

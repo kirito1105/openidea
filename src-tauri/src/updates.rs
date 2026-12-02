@@ -18,6 +18,8 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::Update;
 use tokio::sync::Notify;
 
+pub const INTRANET_PLUGIN: &str = "intranetUpdates";
+
 /// One verified download, kept on disk until its installer has finished.
 pub(crate) struct DownloadedUpdate {
     pub update: Update,

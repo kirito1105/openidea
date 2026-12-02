@@ -1,0 +1,52 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { intranetConfig } from "./intranet-build.ts";
+
+const publicKey = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8")).plugins
+  .updater.pubkey;
+const make = (version = "0.1.57-dev.10", msi = "1.0.10", url = "https://updates.example/ide/", key = publicKey) =>
+  intranetConfig(version, msi, url, key);
+
+describe("intranet Windows packages", () => {
+  it("includes the WebView2 offline installer for machines without internet access", () => {
+    expect(intranetConfig("1.0.1", "1.0.1", "https://updates.example", publicKey, "x64").bundle.windows).toMatchObject({
+      webviewInstallMode: { type: "offlineInstaller" },
+    });
+  });
+  it("uses the provisioned native WebView2 runtime for an ARM64 target", () => {
+    expect(
+      intranetConfig("1.0.1", "1.0.1", "https://updates.example", publicKey, "arm64").bundle.windows,
+    ).toMatchObject({ webviewInstallMode: { type: "skip" } });
+  });
+  it("rejects keys with embedded whitespace that the desktop's strict decoder cannot read", () => {
+    expect(() => make(undefined, undefined, undefined, publicKey.slice(0, 64) + "\n" + publicKey.slice(64))).toThrow();
+  });
+  it("embeds a dedicated product identity, public key and prefixed channel with one app version", () => {
+    expect(make()).toMatchObject({
+      version: "0.1.57-dev.10",
+      productName: "OpenIDEA Dev",
+      identifier: "ai.l0ng.openidea.intranet",
+      bundle: { targets: ["nsis", "msi"], createUpdaterArtifacts: false, windows: { wix: { version: "1.0.10" } } },
+      plugins: {
+        intranetUpdates: { baseUrl: "https://updates.example/ide" },
+        updater: { pubkey: publicKey, requireSignedVersion: true },
+      },
+    });
+    expect(make().plugins.updater.endpoints[0]).toMatch(/^https:\/\/updates.example\/ide\//);
+  });
+  it.each(["0.1", "0.1.57-dev.01", "0.1.57-内测", "01.2.3"])("rejects a malformed app version %s", (v) =>
+    expect(() => make(v)).toThrow(),
+  );
+  it.each(["1.0.65536", "256.0.1", "1.2.3.4"])("rejects invalid MSI ProductVersion %s", (v) =>
+    expect(() => make("0.1.57-dev.1", v)).toThrow(),
+  );
+  it.each([
+    "http://updates.local",
+    "https://admin:token@corp.test",
+    "https://corp.test/#fragment",
+    "https://corp.test/?s=1",
+  ])("rejects invalid production endpoint %s", (url) => expect(() => make(undefined, undefined, url)).toThrow());
+  it("rejects passing a path or private key in place of public key contents", () =>
+    expect(() => make(undefined, undefined, undefined, "wrong")).toThrow());
+});
