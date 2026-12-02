@@ -103,7 +103,8 @@ describe("color schemes", () => {
     expect(css).toContain('.cm-editor[data-language="Go"]');
     // A Go code block in a Markdown editor (#3808).
     expect(css).toContain('.cm-editor [data-language="Go"]');
-    expect(css).toContain("--syn-constant: #224466 !important");
+    expect(css).toContain("--syn-go-local-constant: #224466 !important");
+    expect(css).not.toContain("--syn-constant: #224466 !important");
   });
 
   it("offers a JavaScript and TypeScript page whose Decorator leaves other languages' Metadata alone (#4059)", () => {
@@ -426,6 +427,24 @@ describe("color schemes", () => {
     expect(tokens.get("--syn-comment-italic")).toBe("normal");
   });
 
+  it("uses the bundled and plugin Go palette for package, call and type roles before per-role overrides", () => {
+    const fields = [
+      ["packageReference", "go-package"],
+      ["className", "go-type"],
+      ["functionCall", "go-call"],
+    ] as const;
+    for (const [id, token] of fields) {
+      const key = `go.${id}`;
+      const variable = `--syn-${token}`;
+      const palette = { [variable]: "#174a6c" };
+      const overrides = { [key]: { foreground: "#654321", bold: true } };
+      expect(resolvedAttribute("dark", key).foreground).toBe(schemeTokens("dark").get(variable));
+      expect(resolvedAttribute("dark", key, {}, false, palette).foreground).toBe("#174a6c");
+      expect(resolvedAttribute("dark", key, {}, false, palette, overrides)).toMatchObject(overrides[key]!);
+      expect(schemeCss("dark", { dark: overrides })).toContain(`${variable}: #654321 !important`);
+    }
+  });
+
   it("resolves package references from the editor foreground and emits their overrides", () => {
     for (const theme of ["light", "dark", "dark-hc"] as const) {
       expect(resolvedAttribute(theme, "packageReference").foreground).toBe(schemeTokens(theme).get("--fg-editor"));
@@ -714,5 +733,152 @@ describe("color schemes", () => {
     expect(resolvedAttribute("dark", "deprecated")).toMatchObject({ effect: "strikeout", effectColor: "#8c8f95" });
     expect(resolvedAttribute("dark", "deprecated").foreground).toBeUndefined();
     expect(resolvedAttribute("dark", "error")).toMatchObject({ effect: "wave", bold: false, italic: false });
+  });
+});
+
+describe("GoLand Go palette", () => {
+  beforeAll(() => _setSchemeSource(readFileSync("src/styles/tokens.css", "utf8")));
+
+  it("overrides only the color of an imported Go effect", () => {
+    const customs = {
+      "custom-go": {
+        name: "Go",
+        parent: "dark" as const,
+        attributes: { "go.receiver": { effect: "underline" as const, effectColor: "#123456" } },
+      },
+    };
+    const overrides = { "go.receiver": { effectColor: "#abcdef" } };
+    expect(schemeCss("custom-go", { "custom-go": overrides }, null, customs)).toContain(
+      "--syn-go-receiver-effect: underline #abcdef",
+    );
+    expect(resolvedAttribute("custom-go", "go.receiver", customs, false, undefined, overrides)).toMatchObject({
+      effect: "underline",
+      effectColor: "#abcdef",
+    });
+  });
+
+  it("keeps the imported Go effect color when its style changes", () => {
+    const customs = {
+      "custom-go": {
+        name: "Go",
+        parent: "dark" as const,
+        attributes: { "go.receiver": { effect: "underline" as const, effectColor: "#123456" } },
+      },
+    };
+    const overrides = { "go.receiver": { effect: "wave" as const } };
+    expect(schemeCss("custom-go", { "custom-go": overrides }, null, customs)).toContain(
+      "--syn-go-receiver-effect: underline wavy #123456",
+    );
+  });
+
+  it("can clear a Go effect color inherited from another Go token", () => {
+    const overrides = {
+      "go.plainIdentifier": { effect: "underline" as const, effectColor: "#123456" },
+      "go.buildTag": { effectColor: CLEAR_COLOR },
+    };
+    expect(schemeCss("dark", { dark: overrides }, null)).toContain("--syn-go-build-tag-effect: underline transparent");
+    expect(resolvedAttribute("dark", "go.buildTag", {}, false, undefined, overrides)).toMatchObject({
+      effect: "underline",
+      effectColor: CLEAR_COLOR,
+    });
+  });
+
+  it("preserves the shared comment font style for Go block comments", () => {
+    expect(resolvedAttribute("light", "go.blockComment").italic).toBe(true);
+  });
+
+  it.each([
+    ["operator", "dot", false],
+    ["operator", "buildOperator", true],
+    ["parentheses", "buildParentheses", true],
+    ["lineComment", "blockComment", false],
+    ["lineComment", "commentReference", false],
+    ["plainIdentifier", "buildTag", true],
+    ["plainIdentifier", "tagKey", true],
+    ["colon", "tagColon", true],
+    ["string", "tagValue", true],
+    ["className", "exportedStructReference", true],
+    ["className", "typeDeclaration", false],
+    ["typeDeclaration", "exportedStruct", false],
+    ["functionCall", "exportedFunctionCall", false],
+    ["functionCall", "localVariableCall", false],
+    ["functionDeclaration", "exportedFunctionDeclaration", false],
+    ["predefined", "predefinedFunction", false],
+    ["predefined", "predefinedType", false],
+    ["parameter", "receiver", false],
+    ["globalVariable", "exportedVariable", false],
+    ["identifier", "scopeVariable", false],
+    ["field", "exportedField", false],
+    ["exportedField", "exportedFieldCall", false],
+  ])("follows the GoLand relationship between %s and %s", (changed, related, inherits) => {
+    const defaults = resolvedAttribute("dark", `go.${related}`);
+    const resolved = resolvedAttribute("custom-go", `go.${related}`, {
+      "custom-go": {
+        name: "Go",
+        parent: "dark",
+        attributes: { [`go.${changed}`]: { foreground: "#123456", bold: true } },
+      },
+    });
+    if (inherits) expect(resolved).toMatchObject({ foreground: "#123456", bold: true });
+    else expect(resolved).toEqual(defaults);
+  });
+
+  it("lists the 65 GoLand items in the Go page with independent color tokens", () => {
+    const items = ATTRIBUTES.filter((attr) => attr.path[0] === "Go" && !("hidden" in attr && attr.hidden));
+    expect(items).toHaveLength(65);
+    expect(new Set(items.map((attr) => attr.token)).size).toBe(65);
+    expect(items.slice(0, 7).map((attr) => attr.name)).toEqual([
+      "Keyword",
+      "Identifier",
+      "Number",
+      "Bad character",
+      "String › Text",
+      "String › Valid escape",
+      "String › Invalid escape",
+    ]);
+    expect(items.map((attr) => attr.name)).toEqual(
+      expect.arrayContaining([
+        "Comments › Build constraints › Tag",
+        "Braces and operators › Dot",
+        "References › Type references › Package exported struct",
+        "References › Variable calls › Struct exported member call",
+        "Declarations › Struct tags › Arbitrary text",
+        "Declarations › Variables › Reassignment in short variable declaration",
+        "Declarations › Functions › Builtin function",
+      ]),
+    );
+    expect(items.at(-1)?.name).toBe("Declarations › Functions › Package local function");
+  });
+
+  it("resolves and emits all 65 Go colors from the same scheme", () => {
+    const items = ATTRIBUTES.filter((attr) => attr.language === "Go" && !attr.hidden);
+    const attributes = Object.fromEntries(
+      items.map((attr, i) => [attr.id, { foreground: `#${(0x102030 + i * 0x010203).toString(16)}`, bold: true }]),
+    );
+    const customs = { "custom-go": { name: "Go", parent: "dark" as const, attributes } };
+    const css = schemeCss("custom-go", undefined, null, customs);
+    const goStyles = css.slice(css.indexOf('.cm-editor[data-language="Go"]'));
+    expect(items).toHaveLength(65);
+    for (const attr of items) {
+      const style = attributes[attr.id]!;
+      expect(resolvedAttribute("custom-go", attr.id, customs)).toMatchObject(style);
+      expect(goStyles).toContain(`--syn-${attr.token}: ${style.foreground} !important;`);
+    }
+  });
+
+  it("keeps Go punctuation and comment overrides scoped to their own styles", () => {
+    const css = schemeCss("dark", {
+      dark: {
+        "go.dot": { foreground: "#112233" },
+        "go.colon": { foreground: "#445566" },
+        "go.blockComment": { foreground: "#778899" },
+      },
+    });
+    expect(css).toContain('.cm-editor[data-language="Go"]');
+    expect(css).toContain("--syn-go-dot: #112233");
+    expect(css).toContain("--syn-go-colon: #445566");
+    expect(css).toContain("--syn-go-block-comment: #778899");
+    expect(css).not.toContain("--syn-punct: #112233");
+    expect(css).not.toContain("--syn-comment: #778899");
   });
 });

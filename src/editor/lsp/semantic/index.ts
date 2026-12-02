@@ -138,7 +138,7 @@ export function semanticRanges(
   tree?: Tree,
 ): SemanticRange[] {
   const semantics = languageSemantics(language);
-  const symbols = semantics?.symbolKinds && tree ? semantics.symbolKinds(tree, doc) : undefined;
+  const symbols = semantics?.symbolKinds && tree ? semantics.symbolKinds(tree, doc, tokens) : undefined;
   const format = editorPrefs().docstringFormat;
   const syntax = semantics?.syntaxRanges && tree ? semantics.syntaxRanges(tree, doc, symbols ?? new Map(), format) : [];
   const covered = rangeCoverage(syntax);

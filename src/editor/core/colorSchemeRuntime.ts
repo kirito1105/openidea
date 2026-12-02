@@ -5,6 +5,7 @@
  * scheme of the other kind is switched back to the theme's own, unless it was chosen
  * in the same change as the theme (one Apply of both).
  */
+import { usePlugins } from "@/features/plugins/store";
 import { useProject } from "@/platform/project";
 import { editorPrefs, fontWeightVars } from "@/platform/editorSettings";
 import { schemeAfterThemeChange, schemeCss } from "@/platform/colorScheme";
@@ -19,7 +20,10 @@ export function installColorScheme(): () => void {
   const apply = () => {
     const settings = useProject.getState().settings;
     const prefs = editorPrefs(settings);
-    const css = schemeCss(settings?.editor?.colorScheme, prefs.colorOverrides, undefined, prefs.customSchemes);
+    const active = usePlugins.getState().activeTheme;
+    const themeTokens =
+      active && root.dataset.pluginTheme === `${active.pluginId}/${active.theme.id}` ? active.theme.tokens : undefined;
+    const css = schemeCss(settings?.editor?.colorScheme, prefs.colorOverrides, root, prefs.customSchemes, themeTokens);
     if (el.textContent !== css) el.textContent = css;
     for (const [name, value] of Object.entries(fontWeightVars(prefs.fontWeight, prefs.boldFontWeight)))
       if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
@@ -58,6 +62,9 @@ export function installColorScheme(): () => void {
     clearTimeout(clearPicked);
     clearPicked = setTimeout(() => (picked = undefined));
   });
+  const unsubscribeTheme = usePlugins.subscribe((s, prev) => {
+    if (s.activeTheme !== prev.activeTheme) apply();
+  });
   const observer =
     typeof MutationObserver !== "undefined"
       ? new MutationObserver(() => {
@@ -71,6 +78,7 @@ export function installColorScheme(): () => void {
   });
   return () => {
     unsubscribe();
+    unsubscribeTheme();
     clearTimeout(clearPicked);
     observer?.disconnect();
     el.remove();

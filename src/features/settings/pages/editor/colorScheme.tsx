@@ -17,7 +17,7 @@ function colorSchemePage(
   const scopes = [scope];
   const labels = [
     "Scheme",
-    ...ATTRIBUTES.filter((a) => a.path[0] === scope).map((a) => a.name),
+    ...ATTRIBUTES.filter((a) => a.path[0] === scope && !a.hidden).map((a) => a.name),
     ...sectionLabels(extraSections),
   ];
   return {

@@ -580,11 +580,12 @@ export const JAVA_TAGS: Parameters<typeof styleTags>[0] = {
 
 const GO_TAGS: Parameters<typeof styleTags>[0] = {
   default: t.controlKeyword,
+  "~": t.content,
   "PackageClause/DefName ImportSpec/DefName QualifiedType/VariableName": t.namespace,
   "MethodDecl/FieldName MethodElem/FieldName": t.function(t.definition(t.variableName)),
   "CallExpr/SelectorExpr/FieldName": t.function(t.propertyName),
   "ConstSpec/DefName": t.constant(t.variableName),
-  "make new": t.standard(t.function(t.variableName)),
+  "make new": t.function(t.variableName),
 };
 
 /** Highlighting the stock grammars lack or colour unlike IntelliJ. */

@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeAction } from "@/platform/actions";
 import { CLEAR_COLOR, _setSchemeSource, resolvedAttribute } from "@/platform/colorScheme";
+import { GO_COLOR_ITEMS } from "@/platform/goColorScheme";
 import { setLocale } from "@/platform/i18n";
 import { useProject } from "@/platform/project";
 import { usePlugins } from "@/features/plugins/store";
@@ -60,6 +61,22 @@ beforeEach(() => {
   openSettings("editor.colorScheme");
 });
 
+it("uses the GoLand parent from the Go page for a copy with no Go-specific edits", async () => {
+  schemePage(languagePageId("Go"));
+  mocks.read.mockResolvedValueOnce({
+    status: "ok",
+    data: '<scheme name="Plain Go copy" version="142" parent_scheme="Islands Dark"/>',
+  });
+  await run("import");
+  const id = value("colorScheme") as string;
+  expect(value("customSchemes")).toMatchObject({
+    [id]: {
+      name: "Plain Go copy",
+      attributes: { "go.packageReference": { foreground: "#afbf7e" }, "go.receiver": { foreground: "#4eade5" } },
+    },
+  });
+});
+
 describe("scheme actions", () => {
   beforeEach(() => schemePage("editor.colorScheme"));
   it("imports and selects in global scope, exports and confirms deletion", async () => {
@@ -94,6 +111,28 @@ describe("scheme actions", () => {
     });
     expect(mocks.save).not.toHaveBeenCalled();
     expect(mocks.write).toHaveBeenCalledWith("/chosen/custom-export.icls", expect.any(String));
+  });
+
+  it("selects a GoLand export with its Go language attributes", async () => {
+    mocks.open.mockResolvedValueOnce("/schemes/GoLand-Go.icls");
+    mocks.read.mockResolvedValueOnce({
+      status: "ok",
+      data: `<scheme name="GoLand Go copy" parent_scheme="Islands Dark"><attributes>
+        <option name="GO_METHOD_RECEIVER"><value><option name="FOREGROUND" value="44bb99"/></value></option>
+      </attributes></scheme>`,
+    });
+    await run("import");
+    const id = value("colorScheme") as string;
+    expect(id).toMatch(/^custom-/);
+    expect(value("customSchemes")).toMatchObject({
+      [id]: {
+        name: "GoLand Go copy",
+        attributes: {
+          "go.receiver": { foreground: "#44bb99" },
+          "go.packageReference": { foreground: "#afbf7e" },
+        },
+      },
+    });
   });
 
   it("supports cancel, keep both and overwrite collisions", async () => {
@@ -250,6 +289,39 @@ describe("doc comment scheme attributes", () => {
 });
 
 describe("Go scheme attributes", () => {
+  it("shows a clickable preview example styled by every Go attribute", () => {
+    // jsdom cannot scroll the virtualized tree, so give it room to mount every row.
+    const viewport = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(2400);
+    try {
+      schemePage("editor.colorScheme.go");
+      const preview = screen.getByLabelText("Color scheme preview");
+      const tree = screen.getByRole("tree", { name: "Color scheme attributes" });
+      const examples = new Map<string, HTMLElement>();
+      for (const span of preview.querySelectorAll<HTMLElement>("code > span")) {
+        const token = span.style.color.match(/^var\(--syn-([^,)]+)/)?.[1];
+        if (token && !examples.has(token)) examples.set(token, span);
+      }
+      for (const [text, token] of [
+        ["fmt", "go-package"],
+        ["greeting", "go-type"],
+        ["cleanName", "go-call"],
+      ] as const) {
+        expect(
+          within(preview)
+            .getAllByText(text)
+            .some((span) => span.style.color.match(/^var\(--syn-([^,)]+)/)?.[1] === token),
+        ).toBe(true);
+      }
+      expect(GO_COLOR_ITEMS.filter(([, , , token]) => !examples.has(token)).map(([, , label]) => label)).toEqual([]);
+      for (const [, id, , token] of GO_COLOR_ITEMS) {
+        act(() => fireEvent.click(examples.get(token)!));
+        expect(tree.querySelector('[aria-selected="true"]')).toHaveAttribute("data-tree-key", `go.${id}`);
+      }
+    } finally {
+      viewport.mockRestore();
+    }
+  });
+
   it("translates the attribute tree and preview selection in Chinese", async () => {
     await act(async () => {
       await setLocale("zh");
@@ -259,7 +331,7 @@ describe("Go scheme attributes", () => {
       expect(screen.getByRole("treeitem", { name: "标识符" })).toBeInTheDocument();
       const preview = screen.getByLabelText("配色方案预览");
       act(() => fireEvent.click(within(preview).getByText("fmt")));
-      expect(screen.getByRole("treeitem", { name: "包引用" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("treeitem", { name: "软件包" })).toHaveAttribute("aria-selected", "true");
     } finally {
       await act(async () => {
         await setLocale("en");
@@ -277,7 +349,7 @@ describe("Go scheme attributes", () => {
     schemePage("editor.colorScheme.go");
     const preview = screen.getByLabelText("Color scheme preview");
     act(() => fireEvent.click(within(preview).getByText("fmt")));
-    expect(screen.getByRole("treeitem", { name: "Package reference" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("treeitem", { name: "Package" })).toHaveAttribute("aria-selected", "true");
     expect(preview.style.getPropertyValue("--syn-namespace")).toBe("#139839");
 
     act(() => fireEvent.click(screen.getByRole("checkbox", { name: "Bold" })));
@@ -289,6 +361,50 @@ describe("Go scheme attributes", () => {
     act(() => fireEvent.click(screen.getByRole("button", { name: "Restore Defaults" })));
     expect(value("colorOverrides")).toEqual({});
     expect(screen.getByRole("checkbox", { name: "Bold" })).not.toBeChecked();
+  });
+
+  it("edits a GoLand punctuation item without changing the other punctuation", () => {
+    schemePage("editor.colorScheme.go");
+    const preview = screen.getByLabelText("Color scheme preview");
+    act(() => fireEvent.click(within(preview).getAllByText(".")[0]!));
+    expect(screen.getByRole("treeitem", { name: "Dot", selected: true })).toBeInTheDocument();
+    expect(screen.getByRole("treeitem", { name: "Braces and operators", expanded: true })).toBeInTheDocument();
+
+    act(() => fireEvent.click(screen.getByRole("checkbox", { name: "Bold" })));
+    expect(preview.style.getPropertyValue("--syn-go-dot-bold")).toBe("var(--fw-code-bold, 700)");
+    expect(preview.style.getPropertyValue("--syn-go-comma-bold")).toBe("");
+    expect(preview.style.getPropertyValue("--syn-punct-bold")).toBe("");
+  });
+
+  it("shows a cleared inherited effect color as unset and keeps its effect style", () => {
+    act(() => {
+      stage("editor.colorScheme", "global", "editor.customSchemes", {
+        "custom-clear": {
+          name: "Cleared effect color",
+          parent: "dark",
+          attributes: { "go.dot": { effect: "underline", effectColor: CLEAR_COLOR } },
+        },
+      });
+      stage("editor.colorScheme", "global", "editor.colorScheme", "custom-clear");
+    });
+    schemePage("editor.colorScheme.go");
+    const preview = screen.getByLabelText("Color scheme preview");
+    act(() => fireEvent.click(within(preview).getAllByText(".")[0]!));
+
+    const color = screen.getByRole("checkbox", { name: "Effects" });
+    expect(color).not.toBeChecked();
+    expect(screen.queryByRole("textbox", { name: "Effects hex" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Effect style" })).toBeChecked();
+    expect(preview.style.getPropertyValue("--syn-go-dot-effect")).toBe(`underline ${CLEAR_COLOR}`);
+
+    act(() => fireEvent.click(color));
+    expect(screen.getByRole("textbox", { name: "Effects hex" })).toHaveValue("#808080");
+    expect(preview.style.getPropertyValue("--syn-go-dot-effect")).toBe("underline #808080");
+
+    act(() => fireEvent.click(color));
+    expect(color).not.toBeChecked();
+    expect(value("colorOverrides")).toEqual({});
+    expect(preview.style.getPropertyValue("--syn-go-dot-effect")).toBe(`underline ${CLEAR_COLOR}`);
   });
 });
 

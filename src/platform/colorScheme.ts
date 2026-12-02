@@ -7,6 +7,7 @@
  *
  * Attribute ids are stable (they key `editor.colorOverrides[scheme][id]`).
  */
+import { GO_COLOR_ITEMS, goColorFallbacks, goDefaultDeclarations } from "./goColorScheme";
 import tokensCss from "@/styles/tokens.css?raw";
 import type { CustomColorSchemes, TextAttributesOverride } from "./editorSettings";
 import { BUILTIN_THEMES, isBuiltinTheme, themeKind, type BuiltinThemeId } from "./themes";
@@ -19,6 +20,8 @@ export const SCHEMES: ReadonlyArray<{ id: SchemeId; name: string }> = BUILTIN_TH
 }));
 
 export interface AttributeDef {
+  /** Kept for persisted color settings that have no dedicated row. */
+  hidden?: true;
   id: string;
   name: string;
   /** Tree path below the root, e.g. ["Language Defaults", "Comments"]. */
@@ -449,7 +452,6 @@ const JS = "JavaScript and TypeScript";
 const SCHEME_LANGUAGES = {
   csharp: "C#",
   cpp: "C/C++",
-  go: "Go",
   java: "Java",
   javascript: JS,
   julia: "Julia",
@@ -457,18 +459,12 @@ const SCHEME_LANGUAGES = {
   php: "PHP",
 } as const;
 /** Languages that scope their overrides into a per-language editor block; Python ships its own attributes. */
-const SCHEME_LANGUAGE_SCOPES = { ...SCHEME_LANGUAGES, python: "Python" } as const;
+const SCHEME_LANGUAGE_SCOPES = { ...SCHEME_LANGUAGES, go: "Go", python: "Python" } as const;
 /** `data-language` of the editors a page styles, where they are not the page's own name. */
 const SCHEME_EDITORS: Record<string, readonly string[]> = {
   [JS]: ["JavaScript", "JSX", "TypeScript", "TSX", "Angular TypeScript"],
   "C/C++": ["C", "C++"],
 };
-
-const GO_SCHEME_TOKENS = new Map([
-  ["packageReference", "go-package"],
-  ["className", "go-type"],
-  ["functionCall", "go-call"],
-]);
 
 export const ATTRIBUTES: readonly AttributeDef[] = [
   ...BASE_ATTRIBUTES,
@@ -476,17 +472,21 @@ export const ATTRIBUTES: readonly AttributeDef[] = [
     BASE_ATTRIBUTES.filter(
       // WebStorm's page has a Decorator instead of Metadata.
       (a) => a.path[0] === LD && !/^(semantic|bracket)\d$/.test(a.id) && !(language === JS && a.id === "metadata"),
-    ).map((a) => {
-      const token = id === "go" ? GO_SCHEME_TOKENS.get(a.id) : undefined;
-      return {
-        ...a,
-        ...(token && { token, fg: `--syn-${token}` }),
-        id: `${id}.${a.id}`,
-        path: [language, ...a.path.slice(1)],
-        language,
-      };
-    }),
+    ).map((a) => ({ ...a, id: `${id}.${a.id}`, path: [language, ...a.path.slice(1)], language })),
   ),
+  ...GO_COLOR_ITEMS.map(([, id, name, token, inherit]) => ({
+    ...syn(`go.${id}`, name, ["Go"], token, {
+      inherit,
+      ...(id === "constant" || id === "exportedConstant" || id === "packageConstant" ? { defaultItalic: true } : {}),
+    }),
+    language: "Go",
+  })),
+  ...BASE_ATTRIBUTES.filter(
+    (attr) =>
+      attr.path[0] === LD &&
+      !/^(semantic|bracket)\d$/.test(attr.id) &&
+      !GO_COLOR_ITEMS.some(([, id]) => id === attr.id),
+  ).map((attr) => ({ ...attr, id: `go.${attr.id}`, path: ["Go"], language: "Go", hidden: true as const })),
   // WebStorm's JavaScript / TypeScript page: the whole `@Name` of a decorator, and module-level functions.
   { ...syn("javascript.decorator", "Decorator", [JS], "decorator"), language: JS },
   {
@@ -805,6 +805,7 @@ export const EFFECT_CSS: Record<string, (c: string) => string> = {
 export const CLEAR_COLOR = "transparent";
 
 const setOrCleared = (value: string | undefined) => isHexColor(value) || value === CLEAR_COLOR;
+const clearedEffectColor = (css: string | undefined) => css?.endsWith(` ${CLEAR_COLOR}`);
 
 /** Declarations for the overrides of one scheme. */
 export function overrideDeclarations(
@@ -886,7 +887,8 @@ export function customSchemes(raw: unknown): CustomColorSchemes {
         if (!a || typeof a !== "object") continue;
         const safe: TextAttributesOverride = {};
         for (const key of ["foreground", "background", "effectColor", "errorStripeColor"] as const)
-          if (isHexColor(a[key])) safe[key] = a[key];
+          if (isHexColor(a[key]) || (attr.language === "Go" && key !== "errorStripeColor" && a[key] === CLEAR_COLOR))
+            safe[key] = a[key];
         for (const key of ["bold", "italic"] as const) if (typeof a[key] === "boolean") safe[key] = a[key];
         if (a.effect && Object.hasOwn(EFFECT_CSS, a.effect)) safe.effect = a.effect;
         attributes[attr.id] = safe;
@@ -938,6 +940,49 @@ const effectFromCss = (value: string | undefined): TextAttributesOverride["effec
   return undefined;
 };
 
+/** The effect style and color are independent settings but form one CSS declaration. */
+export function goOverrideDeclarations(
+  tokens: ReadonlyMap<string, string>,
+  imported?: Record<string, TextAttributesOverride>,
+  overrides?: Record<string, TextAttributesOverride>,
+): Array<[string, string]> {
+  if (!imported && !overrides) return [];
+  const merged = { ...imported };
+  for (const [id, style] of Object.entries(overrides ?? {})) merged[id] = { ...merged[id], ...style };
+  const declarations = new Map(overrideDeclarations(merged, "Go"));
+  const effects = new Map<string, TextAttributesOverride>();
+  for (const attr of ATTRIBUTES) {
+    if (attr.language !== "Go" || !attr.token) continue;
+    const style = merged[attr.id];
+    if (style && (style.effect || setOrCleared(style.effectColor))) effects.set(attr.token, style);
+  }
+  const aliases = new Map(goDefaultDeclarations((variable, fallback) => tokens.get(variable) ?? fallback));
+  const effectCss = (token: string): string | undefined => {
+    const key = `--syn-${token}-effect`;
+    const base = aliases.get(key) ?? tokens.get(key);
+    const style = effects.get(token);
+    if (!style) return base;
+    const inherited =
+      base ??
+      goColorFallbacks(token)
+        .map(effectCss)
+        .find((value) => value !== undefined);
+    const effect = style.effect ?? effectFromCss(inherited);
+    if (!effect) return inherited;
+    const color = setOrCleared(style.effectColor)
+      ? style.effectColor!
+      : clearedEffectColor(inherited)
+        ? CLEAR_COLOR
+        : (hexIn(inherited) ?? "currentColor");
+    return EFFECT_CSS[effect]?.(color);
+  };
+  for (const token of effects.keys()) {
+    const css = effectCss(token);
+    if (css) declarations.set(`--syn-${token}-effect`, css);
+  }
+  return [...declarations];
+}
+
 const boldFromCss = (value: string | undefined): boolean | undefined => {
   if (!value) return undefined;
   if (/bold|[6-9]00/i.test(value)) return true;
@@ -953,10 +998,10 @@ const italicFromCss = (value: string | undefined): boolean | undefined => {
 };
 
 /**
- * An attribute's token, then the tokens it falls back to: its `inherit`, then that Language Defaults
- * attribute's own `inherit` (Java's Constant → Static field → Instance field).
+ * An attribute's token and its fallbacks, following Go's role mapping or the Language Defaults chain.
  */
 export function inheritChain(attr: AttributeDef): string[] {
+  if (attr.language === "Go" && attr.token) return [attr.token, ...goColorFallbacks(attr.token)];
   const chain = attr.token ? [attr.token] : [];
   for (let parent = attr.inherit; parent && !chain.includes(parent);) {
     chain.push(parent);
@@ -976,16 +1021,24 @@ export function resolvedAttribute(
   customs: CustomColorSchemes = {},
   redGreen = false,
   themeTokens?: Record<string, string>,
-  baseOverrides?: Record<string, TextAttributesOverride>,
+  overrides?: Record<string, TextAttributesOverride>,
 ): TextAttributesOverride {
   const attr = ATTRIBUTES.find((a) => a.id === attrId);
   if (!attr) return {};
   const custom = customSchemes(customs)[id];
-  const own = custom?.attributes[attr.id];
-  // A language's attribute inherits the user's Language Defaults overrides (`lineComment`, …).
-  const vars = resolvedSchemeTokens(id, customs, redGreen, attr.language ? baseOverrides : undefined, themeTokens);
+  const own = { ...custom?.attributes[attr.id], ...overrides?.[attr.id] };
+  const vars = resolvedSchemeTokens(id, customs, redGreen, attr.language ? overrides : undefined, themeTokens);
+  if (attr.language === "Go")
+    for (const [key, value] of goDefaultDeclarations((variable, fallback) => vars.get(variable) ?? fallback))
+      vars.set(key, value);
   if (attr.language) {
-    const scoped = overrideDeclarations(custom?.attributes, attr.language);
+    const scoped =
+      attr.language === "Go"
+        ? goOverrideDeclarations(vars, custom?.attributes, overrides)
+        : [
+            ...overrideDeclarations(custom?.attributes, attr.language),
+            ...overrideDeclarations(overrides, attr.language),
+          ];
     for (const [key, value] of scoped) vars.set(key, value);
     if (attr.language === "Python")
       for (const [key, fallback] of pythonFallbacks(
@@ -1009,6 +1062,7 @@ export function resolvedAttribute(
   const effect = own?.effect ?? effectFromCss(effectCss) ?? attr.defaultEffect;
   const out: TextAttributesOverride = {};
   if (isHexColor(foreground)) out.foreground = foreground.toLowerCase();
+  else if (attr.language === "Go" && foreground === "var(--fg-editor)") out.foreground = CLEAR_COLOR;
   if (isHexColor(background)) out.background = background.toLowerCase();
   if (attr.stripe) {
     if (own?.errorStripeColor && isHexColor(own.errorStripeColor))
@@ -1019,6 +1073,8 @@ export function resolvedAttribute(
     }
   }
   if (own?.effectColor && isHexColor(own.effectColor)) out.effectColor = own.effectColor.toLowerCase();
+  else if (attr.language === "Go" && (own.effectColor === CLEAR_COLOR || clearedEffectColor(effectCss)))
+    out.effectColor = CLEAR_COLOR;
   else {
     const effectColor = hexIn(effectCss);
     if (effectColor) out.effectColor = effectColor;
@@ -1052,15 +1108,24 @@ export function schemeCss(
   overrides: Record<string, Record<string, TextAttributesOverride>> | undefined,
   root?: HTMLElement | null,
   customs: CustomColorSchemes = {},
+  themeTokens?: Record<string, string>,
 ): string {
   const valid = customSchemes(customs);
   const id = effectiveScheme(setting, root, valid);
   const decls: Array<[string, string]> = [];
   // A plugin theme brings its own editor colours: an explicit scheme replaces them even on the same base.
   const el = root === undefined ? (typeof document !== "undefined" ? document.documentElement : null) : root;
-  const pluginTheme = !!el?.dataset.pluginTheme && id === setting;
-  if (id !== themeScheme(root) || pluginTheme) {
-    const tokens = resolvedSchemeTokens(id, valid, !!el?.hasAttribute("data-red-green"), overrides?.[id]);
+  const pluginTheme = !!el?.dataset.pluginTheme;
+  const redGreen = !!el?.hasAttribute("data-red-green");
+  const imported = valid[id]?.attributes;
+  const currentOverrides = overrides?.[id];
+  const replaceTheme = id !== themeScheme(root) || (pluginTheme && id === setting);
+  const followedTokens = pluginTheme && id !== setting ? themeTokens : undefined;
+  const tokens =
+    replaceTheme || currentOverrides
+      ? resolvedSchemeTokens(id, valid, redGreen, currentOverrides, followedTokens)
+      : undefined;
+  if (replaceTheme && tokens) {
     for (const [k, v] of tokens)
       if (SCHEME_VARS.has(k) || k.startsWith("--syn-")) {
         decls.push([k, v]);
@@ -1074,18 +1139,19 @@ export function schemeCss(
     const gutter = custom ? (custom.attributes.gutter?.background ?? bg) : (tokens.get("--bg-editor-gutter") ?? bg);
     if (bg) decls.push(["--bg-editor", bg], ["--bg-editor-gutter", gutter ?? bg]);
   }
-  decls.push(...overrideDeclarations(overrides?.[id]));
+  decls.push(...overrideDeclarations(currentOverrides));
+  const goOverrides = tokens ? goOverrideDeclarations(tokens, imported, currentOverrides) : [];
+  if (goOverrides.length) decls.push(...goDefaultDeclarations((variable, fallback) => `var(${variable}, ${fallback})`));
   const body = [...new Map(decls)]
     .filter(([k, v]) => /^--[\w-]+$/.test(k) && SAFE.test(v))
     .map(([k, v]) => `  ${k}: ${v} !important;`);
   let css = body.length ? `:root {\n${body.join("\n")}\n}\n` : "";
   for (const language of Object.values(SCHEME_LANGUAGE_SCOPES)) {
-    const scoped = [
-      ...overrideDeclarations(valid[id]?.attributes, language),
-      ...overrideDeclarations(overrides?.[id], language),
-    ];
+    const scoped =
+      language === "Go"
+        ? goOverrides
+        : [...overrideDeclarations(imported, language), ...overrideDeclarations(currentOverrides, language)];
     if (language === "Python" && scoped.length) {
-      const redGreen = !!el?.hasAttribute("data-red-green");
       for (const [key, fallback] of pythonFallbacks(
         id,
         valid,

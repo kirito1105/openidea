@@ -32,6 +32,7 @@ import { fontWeightVars, type CustomColorSchemes, type TextAttributesOverride } 
 import {
   ATTRIBUTES,
   EFFECT_CSS,
+  goOverrideDeclarations,
   overrideDeclarations,
   effectiveScheme,
   resolvedSchemeTokens,
@@ -42,6 +43,7 @@ import {
   inheritChain,
   type AttributeDef,
 } from "@/platform/colorScheme";
+import { goDefaultDeclarations } from "@/platform/goColorScheme";
 import { HEX_COLOR } from "../../model/schema";
 import { Row, Select } from "../../components/Form";
 import { useSetting } from "../../components/context";
@@ -54,6 +56,7 @@ import { parseIcls, SchemeParseError, importScheme, deleteScheme, exportIcls } f
 import { tx, txPart, useTx } from "@/platform/i18n";
 import { selectPage } from "../../model/staging";
 import { usePlugins } from "@/features/plugins/store";
+import { GO_PREVIEW } from "./goSchemePreview";
 
 type Overrides = Record<string, Record<string, TextAttributesOverride>>;
 
@@ -84,6 +87,7 @@ function ancestorKeys(attr: AttributeDef): string[] {
 function buildTree(): Node[] {
   const roots: Node[] = [];
   for (const attr of ATTRIBUTES) {
+    if (attr.hidden) continue;
     const parts = attr.name.split(" › ");
     let level = roots;
     let key = "";
@@ -156,7 +160,12 @@ function previewVars(
       vars[k] = v;
   vars["--bg-editor"] = tokens.get("--bg-editor") ?? tokens.get("--bg-island") ?? "";
   for (const [key, value] of overrideDeclarations(o)) vars[key] = value;
-  if (language) {
+  if (language === "Go") {
+    for (const [key, value] of goDefaultDeclarations((variable, fallback) => vars[variable] ?? fallback))
+      vars[key] = value;
+    for (const [key, value] of goOverrideDeclarations(new Map(Object.entries(vars)), customs[id]?.attributes, o))
+      vars[key] = value;
+  } else if (language) {
     for (const [key, value] of overrideDeclarations(customs[id]?.attributes, language)) vars[key] = value;
     for (const [key, value] of overrideDeclarations(o, language)) vars[key] = value;
   }
@@ -868,74 +877,7 @@ const SAMPLES: Record<string, CodeSample> = {
       ],
     ],
   },
-  Go: {
-    code: [
-      [["package ", "go.keyword"], ["palette"]],
-      [
-        ["import ", "go.keyword"],
-        ['"fmt"', "go.string"],
-      ],
-      [["// Retry a greeting", "go.lineComment"]],
-      [
-        ["const ", "go.keyword"],
-        ["MaxRetries", "go.constant"],
-        [" = ", "go.operator"],
-        ["3", "go.number"],
-      ],
-      [
-        ["var ", "go.keyword"],
-        ["DefaultName", "go.globalVariable"],
-        [" = ", "go.operator"],
-        ['"Go"', "go.string"],
-      ],
-      [
-        ["type ", "go.keyword"],
-        ["Greeter", "go.className"],
-        [" struct ", "go.keyword"],
-        ["{", "go.operator"],
-      ],
-      [
-        ["    Name", "go.field"],
-        [" string", "go.predefined"],
-      ],
-      [["}", "go.operator"]],
-      [
-        ["func ", "go.keyword"],
-        ["(", "go.operator"],
-        ["g", "go.parameter"],
-        [" Greeter", "go.className"],
-        [") ", "go.operator"],
-        ["Greet", "go.functionDeclaration"],
-        ["(", "go.operator"],
-        ["count", "go.parameter"],
-        [" int", "go.predefined"],
-        [") ", "go.operator"],
-        ["string", "go.predefined"],
-        [" {", "go.operator"],
-      ],
-      [
-        ["    message", "go.identifier"],
-        [" := ", "go.operator"],
-        ["fmt", "go.packageReference"],
-        [".", "go.operator"],
-        ["Sprintf", "go.functionCall"],
-        ["(", "go.operator"],
-        ['"Hello, %s', "go.string"],
-        ["\\n", "go.escape"],
-        ['"', "go.string"],
-        [", ", "go.operator"],
-        ["g", "go.parameter"],
-        [".", "go.operator"],
-        ["Name", "go.field"],
-        [")", "go.operator"],
-      ],
-      [
-        ["    return ", "go.keyword"],
-        ["message", "go.identifier"],
-      ],
-      [["}", "go.operator"]],
-    ],
-  },
+  Go: { code: GO_PREVIEW },
   "JavaScript and TypeScript": {
     code: [
       [["// TypeScript", "javascript.lineComment"]],
@@ -1456,24 +1398,14 @@ function ColorRow({
   /** Undefined disables the row for attributes that cannot carry this channel. */
   onChange: ((c: string | undefined) => void) | undefined;
 }) {
-  const cleared = value === CLEAR_COLOR;
-  const shown = cleared ? undefined : (value ?? inherited);
+  const inheritedColor = inherited === CLEAR_COLOR ? undefined : inherited;
+  const shown = value === CLEAR_COLOR ? undefined : (value ?? inheritedColor);
   return (
     <div className={styles.attrRow}>
       <Checkbox
         checked={shown !== undefined}
         disabled={!onChange}
-        onChange={(on) =>
-          onChange?.(
-            on
-              ? cleared
-                ? (inherited ?? "#808080")
-                : (shown ?? "#808080")
-              : inherited !== undefined
-                ? CLEAR_COLOR
-                : undefined,
-          )
-        }
+        onChange={(on) => onChange?.(on ? (shown ?? inheritedColor ?? "#808080") : inheritedColor && CLEAR_COLOR)}
         label={label}
       />
       {shown !== undefined && <ColorInput value={shown} onChange={onChange ?? (() => undefined)} label={label} />}
@@ -1816,10 +1748,12 @@ export function ColorSchemePage({
   }, [mine]);
   const attr = ATTRIBUTES.find((a) => a.id === selected);
   const language = attr?.language;
-  const inherited = useMemo(
-    () => (attr ? resolvedAttribute(id, attr.id, customs, redGreen, themeTokens, mine) : {}),
-    [id, attr, customs, redGreen, themeTokens, mine],
-  );
+  const inherited = useMemo(() => {
+    if (!attr) return {};
+    const inheritedOverrides = { ...mine };
+    delete inheritedOverrides[attr.id];
+    return resolvedAttribute(id, attr.id, customs, redGreen, themeTokens, inheritedOverrides);
+  }, [id, attr, customs, redGreen, themeTokens, mine]);
   const vars = useMemo(() => {
     const next = {
       ...previewVars(id, mine, customs, language, redGreen, themeTokens),
@@ -1872,7 +1806,7 @@ export function ColorSchemePage({
             .split(/[\\/]/)
             .at(-1)
             ?.replace(/\.[^.]+$/, "") || "Imported scheme";
-        const parsed = parseIcls(await readDesktopText(path), fallbackName);
+        const parsed = parseIcls(await readDesktopText(path), fallbackName, scopes[0]);
         let overwrite = false;
         if (schemes.some((s) => s.name === parsed.scheme.name)) {
           const canOverwrite = Object.values(customs).some((s) => s.name === parsed.scheme.name);

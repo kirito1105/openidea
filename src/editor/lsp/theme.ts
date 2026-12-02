@@ -1,3 +1,4 @@
+import { GO_COLOR_ITEMS, goColorFallbacks } from "@/platform/goColorScheme";
 /** Editor-side styling for LSP features (CodeMirror theme; tokens only). */
 import { EditorView } from "@codemirror/view";
 import {
@@ -650,7 +651,7 @@ export const lspTheme = EditorView.theme({
   // IDEA colours declarations, calls stay (nearly) plain text.
   ".cm-sem-function": semanticStyle("function-call", "function"),
   // Keep role selectors at one class so static/deprecated modifiers can override their styles.
-  ".cm-sem-function:where(.cm-sem-declaration)": semanticStyle("function", "function"),
+  ".cm-sem-function:where(.cm-sem-declaration, .cm-sem-go-function-value)": semanticStyle("function", "function"),
   // Kotlin's top-level function calls; a library's own stay Predefined functions (the rule below).
   ".cm-sem-kotlin-extension-call": inheritedStyle("kotlin-extension-call", "function-call"),
   ".cm-sem-kotlin-package-call": inheritedStyle("kotlin-package-call", "function-call"),
@@ -684,9 +685,10 @@ export const lspTheme = EditorView.theme({
   ".cm-sem-builtin:where(:not(.cm-sem-function))": semanticStyle("builtin", "variable"),
   ".cm-sem-builtin:where(.cm-sem-type)": inheritedStyle("builtin-type", "builtin"),
   ".cm-sem-builtin.cm-sem-python-builtin": semanticStyle("python-builtin", "builtin"),
-  ".cm-sem-go-package": semanticStyle("go-package", "namespace"),
-  ".cm-sem-go-type": semanticStyle("go-type", "type"),
-  ".cm-sem-go-call": semanticStyle("go-call", "function-call"),
+  // General gopls roles precede GoLand's more specific call and type roles below.
+  ".cm-sem-go-package": inheritedStyle("go-package", "namespace"),
+  ".cm-sem-go-type": inheritedStyle("go-type", "type"),
+  ".cm-sem-go-call": inheritedStyle("go-call", "function-call"),
   ".cm-sem-static": { fontStyle: "var(--syn-static-italic, italic)" },
   ".cm-sem-property.cm-sem-static, .cm-sem-property.cm-sem-static *": {
     color: "var(--syn-static-property, var(--syn-property))",
@@ -720,6 +722,21 @@ export const lspTheme = EditorView.theme({
   ".cm-sem-python-constant": semanticStyle("python-constant", "constant"),
   ".cm-sem-python-property": semanticStyle("python-property", "property"),
   ".cm-sem-python-type-parameter": semanticStyle("python-type-parameter", "type"),
+  ".cm-sem-go-comment-keyword": fallbackStyle("doc-comment-tag", []),
+  ".cm-sem-go-valid-escape": fallbackStyle("escape", []),
+  ".cm-sem-go-operator": fallbackStyle("punct", []),
+  ...Object.fromEntries(
+    GO_COLOR_ITEMS.filter(
+      ([, , , token]) => token.startsWith("go-") && !["go-package", "go-type", "go-call"].includes(token),
+    ).map(([, , , token]) => {
+      const parents = goColorFallbacks(token);
+      const style = fallbackStyle(token, parents);
+      if (parents.includes("constant")) {
+        style.fontStyle = "var(--syn-" + token + "-italic, var(--syn-constant-italic, italic))";
+      }
+      return [".cm-sem-" + token, style];
+    }),
+  ),
   // Deprecation wins over role effects, including static fields.
   ".cm-content .cm-sem-deprecated, .cm-content .cm-sem-deprecated *": { textDecoration: "line-through" },
   // CLion's inactive preprocessor branches (clangd): the unused-code grey, over the syntax colours inside.
