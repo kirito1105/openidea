@@ -27,8 +27,8 @@ export function intranetConfig(
     throw new Error("MSI version must be three numeric fields within 255.255.65535");
   }
   const url = new URL(base);
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-    throw new Error("Use a HTTPS base URL without credentials, query or fragment");
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || /[?#]/.test(url.href)) {
+    throw new Error("Use an HTTP(S) base URL without credentials, query or fragment");
   }
   const key = publicKey.trim();
   const decoded = Buffer.from(key, "base64");
@@ -52,6 +52,7 @@ export function intranetConfig(
     bundle: {
       targets: ["nsis", "msi"],
       createUpdaterArtifacts: false,
+      useLocalToolsDir: true,
       // The pinned bundler selects an x86 offline runtime on ARM64. Those machines use a provisioned ARM64 runtime.
       windows: {
         wix: { version: msiVersion },
@@ -63,6 +64,7 @@ export function intranetConfig(
       updater: {
         endpoints: [baseUrl + "/dev/windows-x86_64/nsis/latest.json"],
         pubkey: key,
+        dangerousInsecureTransportProtocol: url.protocol === "http:",
         requireSignedVersion: true,
       },
     },
@@ -81,7 +83,7 @@ function main() {
     },
   });
   const usage =
-    "pnpm build:intranet --version 0.1.57-dev.1 --msi-version 1.0.1 --base-url https://updates.corp --pubkey C:/release/updates.key.pub [--target x86_64-pc-windows-msvc]";
+    "pnpm build:intranet --version 0.1.57-dev.1 --msi-version 1.0.1 --base-url http://updates.corp:8787 --pubkey C:/release/updates.key.pub [--target x86_64-pc-windows-msvc]";
   if (values.help) {
     console.log(usage);
     return;

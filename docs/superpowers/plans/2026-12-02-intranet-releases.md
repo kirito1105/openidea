@@ -4,7 +4,7 @@ OpenIDEA 客户端从 `dev` 的功能分支构建。管理员上传一个 Window
 
 ## 客户端
 
-- `scripts/intranet-build.ts` 通过 Tauri 配置覆盖写入内网 HTTPS 地址、更新公钥、独立应用标识及两种版本号。运行 `pnpm build:intranet --help` 查看参数。
+- `scripts/intranet-build.ts` 通过 Tauri 配置覆盖写入内网 HTTP 或 HTTPS 地址、更新公钥、独立应用标识及两种版本号。运行 `pnpm build:intranet --help` 查看参数。
 - `src-tauri/src/commands/window.rs` 按当前安装器及架构拼接清单地址。安装、定时检查和更新说明共享路由，未配置私有渠道的普通构建沿用原有来源。
 - 设置页和更新提示依据构建标记决定可选来源。通过 `cargo test -p openidea --lib` 和 `pnpm exec vitest run scripts/intranet-build.test.ts src/features/settings/__tests__/updateSources.test.ts src/features/app/__tests__/updates.test.ts src/features/whats-new/__tests__/whatsNew.test.tsx` 验证。
 

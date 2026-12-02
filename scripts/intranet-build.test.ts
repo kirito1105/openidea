@@ -27,7 +27,12 @@ describe("intranet Windows packages", () => {
       version: "0.1.57-dev.10",
       productName: "OpenIDEA Dev",
       identifier: "ai.l0ng.openidea.intranet",
-      bundle: { targets: ["nsis", "msi"], createUpdaterArtifacts: false, windows: { wix: { version: "1.0.10" } } },
+      bundle: {
+        targets: ["nsis", "msi"],
+        createUpdaterArtifacts: false,
+        useLocalToolsDir: true,
+        windows: { wix: { version: "1.0.10" } },
+      },
       plugins: {
         intranetUpdates: { baseUrl: "https://updates.example/ide" },
         updater: { pubkey: publicKey, requireSignedVersion: true },
@@ -42,11 +47,27 @@ describe("intranet Windows packages", () => {
     expect(() => make("0.1.57-dev.1", v)).toThrow(),
   );
   it.each([
-    "http://updates.local",
+    "ftp://updates.local",
     "https://admin:token@corp.test",
     "https://corp.test/#fragment",
     "https://corp.test/?s=1",
+    "http://corp.test/?",
+    "http://corp.test/#",
   ])("rejects invalid production endpoint %s", (url) => expect(() => make(undefined, undefined, url)).toThrow());
+  it.each([
+    ["http", true],
+    ["https", false],
+  ] as const)("selects %s transport only for its configured intranet, with a signed version", (scheme, allowHttp) => {
+    const base = `${scheme}://updates.corp:8787/team`;
+    const { plugins } = make(undefined, undefined, base);
+    expect(plugins.intranetUpdates.baseUrl).toBe(base);
+    expect(plugins.updater).toMatchObject({
+      endpoints: [base + "/dev/windows-x86_64/nsis/latest.json"],
+      dangerousInsecureTransportProtocol: allowHttp,
+      requireSignedVersion: true,
+      pubkey: publicKey,
+    });
+  });
   it("rejects passing a path or private key in place of public key contents", () =>
     expect(() => make(undefined, undefined, undefined, "wrong")).toThrow());
 });

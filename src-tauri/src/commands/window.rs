@@ -674,7 +674,12 @@ fn intranet_manifest(config: &serde_json::Value, target: (&str, &str, Option<Bun
         return None;
     }
     let mut url = tauri::Url::parse(config.get("baseUrl")?.as_str()?).ok()?;
-    if url.scheme() != "https" || url.query().is_some() || url.fragment().is_some() {
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
         return None;
     }
     url.path_segments_mut().ok()?.pop_if_empty().extend(["dev", &format!("windows-{arch}"), installer, "latest.json"]);
@@ -1162,6 +1167,39 @@ mod tests {
                 manifest_endpoints(&plugins, None, UpdateChannel::Stable, UpdateSource::Cnb, "1.0.1", target)
                     .is_empty()
             );
+        }
+    }
+
+    #[test]
+    fn intranet_http_manifest_keeps_the_configured_host_port_and_prefix() {
+        let plugins = serde_json::from_value(serde_json::json!({
+            "intranetUpdates": { "baseUrl": "http://10.10.1.25:8787/releases/" }
+        }))
+        .unwrap();
+        assert_eq!(
+            manifest_endpoints(
+                &plugins,
+                Some("https://override.example/latest.json".into()),
+                UpdateChannel::Nightly,
+                UpdateSource::Cnb,
+                "1.0.1",
+                ("windows", "aarch64", Some(BundleType::Nsis)),
+            ),
+            ["http://10.10.1.25:8787/releases/dev/windows-aarch64/nsis/latest.json"]
+        );
+    }
+
+    #[test]
+    fn intranet_manifest_rejects_credentials_queries_fragments_and_other_schemes() {
+        for base in [
+            "https://user@downloads.corp",
+            "http://:password@downloads.corp",
+            "http://downloads.corp/?token=x",
+            "https://downloads.corp/#section",
+            "ftp://downloads.corp",
+        ] {
+            let config = serde_json::json!({ "baseUrl": base });
+            assert_eq!(intranet_manifest(&config, ("windows", "x86_64", Some(BundleType::Msi))), None);
         }
     }
 
