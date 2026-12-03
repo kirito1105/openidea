@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { intranetConfig } from "./intranet-build.ts";
 
 const publicKey = JSON.parse(readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8")).plugins
@@ -9,6 +11,26 @@ const make = (version = "0.1.57-dev.10", msi = "1.0.10", url = "https://updates.
   intranetConfig(version, msi, url, key);
 
 describe("intranet Windows packages", () => {
+  it("advertises optional notes and rejects an unreadable notes path before starting the build", () => {
+    const cli = fileURLToPath(new URL("./intranet-build.ts", import.meta.url));
+    const run = (args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+    expect(run(["--help"]).stdout).toContain("--notes");
+    if (process.platform !== "win32") return;
+    const runWithMissingNotes = run([
+      "--version",
+      "0.1.57-dev.6",
+      "--msi-version",
+      "1.0.6",
+      "--base-url",
+      "http://example.test",
+      "--pubkey",
+      "unused.pub",
+      "--notes",
+      "missing-release-notes.md",
+    ]);
+    expect(runWithMissingNotes.status).not.toBe(0);
+    expect(runWithMissingNotes.stderr).toContain("missing-release-notes.md");
+  });
   it("includes the WebView2 offline installer for machines without internet access", () => {
     expect(intranetConfig("1.0.1", "1.0.1", "https://updates.example", publicKey, "x64").bundle.windows).toMatchObject({
       webviewInstallMode: { type: "offlineInstaller" },

@@ -1,15 +1,16 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-
-const number = "(?:0|[1-9][0-9]*)";
-const identifier = "(?:[0-9]*[A-Za-z-][0-9A-Za-z-]*|" + number + ")";
-const coreVersion = [number, number, number].join("\\.");
-const prerelease = `(?:-${identifier}(?:\\.${identifier})*)?`;
-const versionPattern = new RegExp(`^${coreVersion}${prerelease}(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$`);
+import {
+  bundleDirectory,
+  coreVersion,
+  isIntranetVersion,
+  readIntranetNotes,
+  writeIntranetPackage,
+} from "./intranet-package.ts";
 
 export function intranetConfig(
   version: string,
@@ -19,7 +20,7 @@ export function intranetConfig(
   arch = process.arch,
 ) {
   if (arch !== "x64" && arch !== "arm64") throw new Error("Expected a Windows x64 or ARM64 build");
-  if (!versionPattern.test(version)) throw new Error("Expected a SemVer app version, e.g. 0.1.57-dev.1");
+  if (!isIntranetVersion(version)) throw new Error("Expected a SemVer app version, e.g. 0.1.57-dev.1");
   if (
     !new RegExp(`^${coreVersion}$`).test(msiVersion) ||
     msiVersion.split(".").some((v, i) => Number(v) > (i === 2 ? 65535 : 255))
@@ -79,27 +80,30 @@ function main() {
       "base-url": { type: "string" },
       pubkey: { type: "string" },
       target: { type: "string" },
+      notes: { type: "string" },
       help: { type: "boolean" },
     },
   });
   const usage =
-    "pnpm build:intranet --version 0.1.57-dev.1 --msi-version 1.0.1 --base-url http://updates.corp:8787 --pubkey C:/release/updates.key.pub [--target x86_64-pc-windows-msvc]";
+    "pnpm build:intranet --version 0.1.57-dev.1 --msi-version 1.0.1 --base-url http://updates.corp:8787 --pubkey C:/release/updates.key.pub [--target x86_64-pc-windows-msvc] [--notes RELEASE_NOTES.md]";
   if (values.help) {
     console.log(usage);
     return;
   }
   if (!values.version || !values["msi-version"] || !values["base-url"] || !values.pubkey) throw new Error(usage);
   if (process.platform !== "win32") throw new Error("Build the Windows installers on Windows");
-  const target = values.target;
+  const target = values.target ?? (values.notes === undefined ? undefined : process.env.CARGO_BUILD_TARGET);
   if (target && !["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"].includes(target)) {
     throw new Error("Expected a Windows x64 or ARM64 MSVC target");
   }
+  const notes = values.notes === undefined ? undefined : readIntranetNotes(values.notes);
+  const arch = target ? (target.startsWith("aarch64") ? "arm64" : "x64") : process.arch;
   const config = intranetConfig(
     values.version,
     values["msi-version"],
     values["base-url"],
     readFileSync(values.pubkey, "utf8"),
-    target ? (target.startsWith("aarch64") ? "arm64" : "x64") : process.arch,
+    arch,
   );
   const cli = createRequire(import.meta.url).resolve("@tauri-apps/cli/tauri.js");
   const args = [cli, "build", "--config", JSON.stringify(config)];
@@ -110,6 +114,20 @@ function main() {
   });
   if (child.error) throw child.error;
   process.exitCode = child.status ?? 1;
+  if (child.status === 0 && notes) {
+    // Tauri queries Cargo from src-tauri, which also resolves a relative CARGO_TARGET_DIR.
+    const metadata = JSON.parse(
+      execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], {
+        cwd: fileURLToPath(new URL("../src-tauri/", import.meta.url)),
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+        windowsHide: true,
+      }),
+    ) as { target_directory: string };
+    console.log(
+      writeIntranetPackage(values.version, arch, bundleDirectory(metadata.target_directory, target), notes, "bundle"),
+    );
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

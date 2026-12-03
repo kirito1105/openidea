@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "tauri": "node scripts/tauri.ts",
     "build:intranet": "node scripts/intranet-build.ts",
+    "package:intranet": "node scripts/intranet-package.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "smoke": "vitest run --config smoke/vitest.config.ts",
