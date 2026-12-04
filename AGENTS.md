@@ -5,6 +5,48 @@ Visual style: rounded content islands on a grey frame, low-contrast greys, one c
 Islands Light is the default theme. `src/styles/tokens.css` is the source of truth for colours
 and metrics; `DESIGN.md` and `PRODUCT.md` describe the design system and who the product is for.
 
+## Fork development workflow
+
+- `upstream` is the original OpenIDEA repository, and `origin` is our fork. Keep
+  `main` and `origin/main` as fast-forward-only mirrors of `upstream/main`.
+- Use `dev` for our fork's integration and test builds.
+- Start each feature branch at the common ancestor printed by
+  `git merge-base dev main`. Once the feature is ready for integration, merge it
+  into `dev` for combined testing.
+
+## Windows intranet Dev releases
+
+1. Build the tested `dev` commit on Windows. Choose a SemVer app version newer
+   than the one already published and increment the separate three-part MSI
+   ProductVersion. Use the intranet server's existing updater public key.
+
+   ```powershell
+   pnpm install --frozen-lockfile
+   pnpm build:intranet --version 0.1.57-dev.6 --msi-version 1.0.6 --target x86_64-pc-windows-msvc --base-url http://192.168.188.186:18787 --pubkey 'D:\release-keys\openidea-dev.key.pub' --notes '.\RELEASE_NOTES.md'
+   ```
+
+   Replace the example versions for each new release. For ARM64 builds, use
+   `--target aarch64-pc-windows-msvc`. The build prints the path to
+   `OpenIDEA-Dev_<version>_windows-<arch>.zip`. Its root contains the original
+   EXE, the original `_en-US.msi`, and the UTF-8 `RELEASE_NOTES.md`.
+
+2. If the EXE and MSI already exist, put both under the same directory and run
+   `pnpm package:intranet --version <version> --arch <x64|arm64> --from <installer-directory> --notes <markdown-file>`.
+   Keep their original filenames. The ZIP is written to the installer directory.
+3. Transfer the ZIP to the intranet and open
+   [the release admin page](http://192.168.188.186:18787/admin). Import the ZIP,
+   check both installer versions and architectures, and review the editable
+   notes. Confirm publication to sign both packages and update both channels
+   together. Verify the release by checking for updates from a previous Dev build.
+
+The Ubuntu release platform lives in `../openidea-release`. By default, its
+signing private key and admin token are in `state/config/openidea-dev.key` and
+`state/config/admin-token` on the server. If `OPENIDEA_RELEASE_STATE` is set,
+use that directory in place of `state/`. Keep these credentials on the server
+and preserve the state directory when applying platform updates.
+See [intranet releases](docs/superpowers/plans/2026-12-02-intranet-releases.md)
+and `../openidea-release/packaging/ubuntu/README.md` for deployment details.
+
 ## Layout
 
 - `crates/ide-*` — backend crates; one domain each. Depend on `ide-core` for shared
@@ -173,8 +215,9 @@ Run what CI runs for the parts you touched:
 
 Several worktrees can be developed and run side by side.
 
-- Create one per task: `git worktree add ../<name> -b <branch> origin/main`, then
-  `pnpm install` in it.
+- Create one per feature task. Run `git merge-base dev main`, then pass the
+  resulting commit to `git worktree add ../<name> -b <branch> <base-commit>`.
+  Run `pnpm install` in the new worktree.
 - Launch with `pnpm tauri dev` / `pnpm dev:app`, not the raw `pnpm exec tauri dev` CLI. The
   wrapper starts Vite on a worktree-derived port (advancing if occupied), passes its actual
   URL to Tauri, and reports an existing launcher instead of starting another for the same
