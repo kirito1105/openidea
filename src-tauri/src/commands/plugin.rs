@@ -113,8 +113,8 @@ pub fn create_host(app: &AppHandle, data_dir: &Path, project_host: &Arc<ide_host
     // Java agents load only on this machine: `openidea-server` installs no source.
     ide_run::java_agent::set_java_agent_source(Some(host.java_agents()));
     host.set_workspace(Some(Arc::new(HostWorkspace(Arc::downgrade(project_host)))));
-    // The official plugins (published with each release) are listed until the user picks another index.
-    host.set_default_market_url(Some(ide_host::plugins::OFFICIAL_MARKET_INDEX.into()));
+    // Dev uses the intranet index until the user picks another one.
+    host.set_default_market_url(Some("http://192.168.188.186:18787/plugins/index.json".into()));
     host.set_downloads(project_host.global_settings.effective().tool_downloads);
     #[cfg(target_os = "macos")]
     host.set_secret_store(Arc::new(KeychainSecrets));
